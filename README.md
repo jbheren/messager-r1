@@ -109,8 +109,15 @@ Watch live activity on the `herdr` side with `tail -F journal.log`.
 ## Known limits & status
 
 - **30 s voice window**: the r1 times out around 60 s, so the bridge hands back around 30 s ("still working, ask again: so?") and your next short follow-up (`so?` / `alors ?`) fetches the finished answer without re-prompting.
+- **Text-only replies today**: the bridge currently returns plain text (plus OS3's `ping` check) and does not emit `tool_calls` yet.
 - **No push notifications**: OS3 offers no way to push an unsolicited message back to the r1.
 - **Platform status**: Windows bridge + Linux `herdr` relay runs daily with a real r1 (~11 s voice, ~26 s photo). `r1_bridge.py` has been tested on Linux (`--dry-run` + local relay) and awaits live verification against the macOS rabbit agent.
+
+## Roadmap
+
+1. **Priority — Allowlisted r1 device tool calls in the bridge**: OS3 passes ~52 tool definitions to the `main` model — including **11 hardware/device tools** executed directly on the r1 (`change_device_settings`, `manage_alarm`, `manage_timer`, `manage_reminder`, `play_music`, `control_music`, `open_device_menu`, `open_photos`, `start_meeting_assistant`, `get_current_location`, `save_note_in_journal`) alongside host tools (`shell`, `file_read`, etc.). Next step: let the `herdr` assistant emit `tool_calls` strictly for an explicit allowlist of safe r1 device tools, while keeping host tools blocked.
+2. **Native `herdr` plugin (`herdr-plugin.toml`)**: ship a manifest + `herdr-plugin` topic so users can run `herdr plugin install jbheren/messager-r1` with auto-start, a quick-switch action to bind the current pane to the r1, and a live log pane.
+3. **Watch `r1 rebirth` & `os3-user-api`**: revisit proactive notifications and OS3 changes once Rabbit ships them.
 
 ## License
 

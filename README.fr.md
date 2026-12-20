@@ -109,8 +109,15 @@ Suivi en direct côté `herdr` : `tail -F journal.log`.
 ## Limites connues & état
 
 - **Délai voix de 30 s** : le r1 coupe vers 60 s ; le pont rend la main vers 30 s (« j'y travaille, redemande-moi : alors ? ») et la phrase courte suivante récupère la réponse terminée sans relancer l'agent.
+- **Réponses texte seul aujourd'hui** : le pont renvoie actuellement du texte brut (plus le `ping` de validation OS3) et n'émet pas encore de `tool_calls`.
 - **Pas de push** : OS3 ne permet pas encore de pousser un message spontané vers le r1.
 - **État** : pont Windows + relais Linux `herdr` utilisé au quotidien avec un vrai r1 (~11 s voix, ~26 s photo). `r1_bridge.py` testé sous Linux (`--dry-run` + relais local), en attente d'un essai réel avec le rabbit agent macOS.
+
+## Feuille de route
+
+1. **Priorité — Gestion des outils matériels du r1 dans le pont (liste blanche)** : OS3 envoie ~52 outils au modèle `main`, dont **11 outils exécutés directement sur le boîtier r1** (`change_device_settings`, `manage_alarm`, `manage_timer`, `manage_reminder`, `play_music`, `control_music`, `open_device_menu`, `open_photos`, `start_meeting_assistant`, `get_current_location`, `save_note_in_journal`), à côté des outils machine (`shell`, `file_read`, etc.). Prochaine étape : permettre à l'assistant `herdr` de renvoyer un `tool_calls` limité strictement à une liste blanche d'outils r1 sûrs, tout en gardant les outils machine bloqués.
+2. **Plugin natif `herdr` (`herdr-plugin.toml`)** : ajouter le manifeste et le topic `herdr-plugin` pour permettre `herdr plugin install jbheren/messager-r1` (démarrage auto, raccourci pour basculer le volet cible, volet de logs en direct).
+3. **Veille `r1 rebirth` & `os3-user-api`** : réévaluer les notifications proactives et les évolutions d'OS3 à leur sortie.
 
 ## Licence
 
