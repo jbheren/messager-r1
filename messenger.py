@@ -84,8 +84,8 @@ MESSAGES = {
         "en": "(photo attached, taken with the r1: {path}; look at it)",
     },
     "tool_result": {
-        "fr": "{user} (r1) — résultat de l'outil r1 {name} : {content}",
-        "en": "{user} (r1) — result of the r1 tool {name}: {content}",
+        "fr": "résultat de l'outil r1 {name} : {content}",
+        "en": "result of the r1 tool {name}: {content}",
     },
     "tool_refused": {
         "fr": "(Je n'ai pas pu agir sur le r1 : action non autorisée.)",
