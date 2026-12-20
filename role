@@ -1,0 +1,20 @@
+#!/bin/sh
+# Show or change who holds a role (roles.json).
+# Usage:  ./role                                     list the roles
+#         ./role planner w7:p3 "Gemini (notes)"      give the role to that pane
+cd "$(dirname "$0")"
+if [ -z "${1:-}" ]; then
+  python3 -c "import json;[print(f'{k:10} {v.get(\"pane\",v.get(\"volet\")):7} {v.get(\"who\",v.get(\"qui\",\"\"))}') for k,v in json.load(open('roles.json')).items()]"
+  exit
+fi
+python3 - "$@" <<'PY'
+import json, sys
+r = json.load(open("roles.json"))
+name, pane = sys.argv[1], sys.argv[2]
+e = r.setdefault(name, {"aliases": []})
+e["pane"] = pane
+if len(sys.argv) > 3:
+    e["who"] = sys.argv[3]
+json.dump(r, open("roles.json", "w"), ensure_ascii=False, indent=2)
+print(f"{name} -> {pane}")
+PY

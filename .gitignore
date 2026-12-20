@@ -1,0 +1,23 @@
+# Live state and traces (never published)
+journal.log
+photos/
+pending.json
+last-sent.json
+roles.json
+config.json
+__pycache__/
+# Personal setup of the assistant agent
+assistant/AGENTS.local.md
+grok-r1/
+# Local compatibility shim (if SSH forced command calls the old name)
+herdr_relais.py
+# Older names of state files and backups, kept locally
+messager.py
+derniers-envois.json
+messages-en-attente.json
+roles.new.json
+*.avant-*
+*avant-*
+# Internal work notes
+brief-*.md
+rapport-*.md

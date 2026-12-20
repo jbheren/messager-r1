@@ -1,0 +1,4 @@
+{
+  "assistant": {"pane": "w8:p2", "aliases": ["pocket assistant", "assistant de poche"], "who": "the herdr agent dedicated to the r1"},
+  "planner": {"pane": "w2:p1", "aliases": ["plan"], "who": "the agent acting as planner"}
+}

@@ -1,0 +1,117 @@
+# messager-r1
+
+Connect a **rabbit r1** (via OS3 and rabbit agent) directly to any coding agent running in **[herdr](https://herdr.dev)** — by voice and photo, away from your screen.
+
+Zero dependencies. No local LLM bundled: pick Claude Code, Grok, Gemini, OpenCode, or a local model directly inside `herdr`. Replies follow the language you speak (French or English).
+
+*Version française : [README.fr.md](README.fr.md).*
+
+![messager-r1 split-screen demo](docs/demo.gif)
+
+---
+
+## Install with your AI agent
+
+Paste this prompt into Claude Code, Antigravity, OpenCode, Codex, or Grok — [SKILL.md](SKILL.md) walks it through installing both Rabbit's official **rabbit agent** and **messager-r1** in one go:
+
+```text
+Install and set up https://github.com/jbheren/messager-r1 by following its SKILL.md (including rabbit agent setup; ask me first whether I want single-account quick start or a dedicated standard account).
+```
+
+---
+
+## Manual quick start (3 steps, single machine)
+
+### 1. Download the bridge
+```sh
+git clone https://github.com/jbheren/messager-r1.git
+cd messager-r1
+```
+
+### 2. Run it in a terminal (or a `herdr` tab) and pick your agent
+```sh
+python3 r1_bridge.py --open
+```
+`r1_bridge.py` lists your open `herdr` agents (or pass `--pane <pane_id>` directly) and opens a lightweight local web UI at **`http://127.0.0.1:8091/`** (copy OS3 settings in 1 click, switch the target `herdr` agent live, send a quick test, watch live activity; use `--no-ui` for API-only headless mode).
+
+*(Tip: open that agent in `assistant/` so it reads [assistant/AGENTS.md](assistant/AGENTS.md) — short spoken answers, read-only by default, explicit voice confirmation before messaging another agent.)*
+
+### 3. Point OS3 to the local bridge
+In **OS3 settings** → **main model** → custom local model:
+- **URL**: `http://127.0.0.1:8091/v1`
+- **Model**: `herdr-assistant`
+- **API key**: leave empty *(the bridge handles OS3's tool-call `ping` check automatically)*
+
+Done. Press the r1 button and talk to your agent.
+
+```mermaid
+flowchart LR
+  r1[rabbit r1<br>voice & photo] --> OS3[OS3<br>rabbit cloud]
+  OS3 -- main model --> Bridge[r1_bridge.py<br>127.0.0.1:8091]
+  Bridge --> Assistant[herdr agent<br>Claude / Grok / Gemini / local]
+```
+
+---
+
+## Security warning (about Rabbit's `rabbit agent`) & sandboxing
+
+> **Important — this warning is about Rabbit's official `rabbit agent` app, not `messager-r1` itself.**
+> `messager-r1` only listens on `127.0.0.1:8091` and its SSH relay accepts a single `direct` action.
+> However, Rabbit's official **rabbit agent** desktop app can execute shell commands under the OS user account it runs in when instructed by OS3 (observed even with "third-party agents" disabled).
+>
+> Single-account mode above is fine for a quick test or inside a dedicated VM. For daily use on your main computer, **run the rabbit agent and the bridge under a dedicated non-admin standard account** (same machine via `127.0.0.1` or a second machine) and connect them to `herdr` through the locked-down SSH relay (`herdr_relay.py`).
+
+### Hardened setup: dedicated account or two machines (macOS / Linux / Windows)
+
+```mermaid
+flowchart LR
+  r1[rabbit r1] --> OS3[OS3]
+  OS3 --> Bridge[Bridge under dedicated account<br>127.0.0.1:8091]
+  Bridge -- SSH forced command --> Relay[herdr_relay.py<br>herdr account / machine]
+  Relay --> Assistant[herdr assistant pane]
+```
+
+1. **On the `herdr` account/machine**:
+   ```sh
+   cp config.example.json config.json
+   cp roles.example.json roles.json
+   ./role assistant <pane_id> "<label>"
+   ```
+2. **Create a dedicated standard user** (e.g. `rabbit-r1`) for the **rabbit agent**, with read-only access to the bridge files, and generate its SSH key:
+   - **macOS / Linux**: `./unix/setup_key.sh` (see [unix/README.md](unix/README.md))
+   - **Windows**: `powershell -NoProfile -ExecutionPolicy Bypass -File C:\messager-r1\setup-account.ps1`
+3. **Lock down the key** in `~/.ssh/authorized_keys` on the `herdr` account:
+   ```text
+   command="python3 /path/to/messager-r1/herdr_relay.py",from="<bridge-ip-or-127.0.0.1>",restrict ssh-ed25519 AAAA...
+   ```
+   No shell, no tunnel, no PTY — the key can invoke nothing except `herdr_relay.py` (which accepts only the `direct` action toward the configured `assistant` role).
+4. **Start the bridge as a login service**:
+   - **macOS / Linux**: `MESSAGER_HOST=user@127.0.0.1 ./unix/install_bridge.sh` *(or `user@herdr-machine`)*
+   - **Windows**: `powershell -NoProfile -ExecutionPolicy Bypass -File C:\messager-r1\install-bridge-task.ps1 -RelayHost user@herdr-machine`
+
+Watch live activity on the `herdr` side with `tail -F journal.log`.
+
+---
+
+## Files
+
+| File | Role |
+|---|---|
+| `SKILL.md` | Agent-readable install & setup skill (covers Rabbit's `rabbit agent` + `messager-r1`, quick start & hardened SSH). |
+| `r1_bridge.py` | Main bridge + built-in local web UI (`http://127.0.0.1:8091/`, Python 3.8+ stdlib only). Runs standalone (`python3 r1_bridge.py --open`) or over SSH (`--host user@machine`). |
+| `herdr_relay.py` | Relay + SSH forced command on the `herdr` side (forwards text + JPEG/PNG photos up to 8 MB, waits 30 s max, strips TUI chrome, logs to `journal.log`). |
+| `messenger.py` | Small helper module (config, FR/EN language detection, `herdr` CLI calls, role lookup). |
+| `assistant/AGENTS.md` | Ready-to-use voice instructions for the assistant pane (personal overrides go in gitignored `assistant/AGENTS.local.md`). |
+| `role`, `*.example.json` | Optional config/role helpers for the SSH relay mode. |
+| `unix/` | Key setup & launchd/systemd login service scripts for macOS/Linux SSH mode. |
+| `windows/` | Native PowerShell bridge (`r1-bridge.ps1`) + account/task scripts for Windows rabbit-agent hosts. |
+
+## Known limits & status
+
+- **30 s voice window**: the r1 times out around 60 s, so the bridge hands back around 30 s ("still working, ask again: so?") and your next short follow-up (`so?` / `alors ?`) fetches the finished answer without re-prompting.
+- **No push notifications**: OS3 offers no way to push an unsolicited message back to the r1.
+- **Platform status**: Windows bridge + Linux `herdr` relay runs daily with a real r1 (~11 s voice, ~26 s photo). `r1_bridge.py` has been tested on Linux (`--dry-run` + local relay) and awaits live verification against the macOS rabbit agent.
+
+## License
+
+[MIT](LICENSE)
