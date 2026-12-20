@@ -136,6 +136,12 @@ Guide the user to configure OS3 (on https://os3.rabbit.tech or in the OS3 app):
      `curl -s http://127.0.0.1:8091/v1/models` (must return `herdr-assistant`).
    - Ask a short question on the **rabbit r1** (e.g. *"What time is it?"* or *"Which agents are running?"*).
    - Watch `tail -F journal.log` on the `herdr` machine to confirm the round-trip.
+4. **r1 device tools** (timer, alarm, volume, music...): nothing to install, the allowlist ships in
+   `r1_tools.py` and `r1-bridge.ps1`. Make sure the assistant pane reads `assistant/AGENTS.md`
+   (section "Acting on the r1 itself"), run the tests (`python3 -m unittest discover -s tests`; on
+   Windows `windows\test-r1-bridge.ps1`), then try a harmless one on the r1: *"Set a 1-minute timer."*
+   The journal shows `r1 tool asked: manage_timer`, the bridge log `returned a call to manage_timer`.
+   Explain to the user what is allowed and refused (README, section "r1 device tools").
 
 ## Troubleshooting notes
 - If the agent takes longer than ~30 s, the relay returns *"I'm on it... Ask me again: so?"* so the

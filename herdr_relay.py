@@ -6,9 +6,14 @@ agent holding the "assistant" role, returns its reply as JSON, and logs everythi
 journal.log (shown in a herdr tab with `tail -F journal.log`).
 
 Protocol (field names kept in French for wire compatibility with deployed bridges):
-  {"action": "direct", "texte": "...", "image_b64"?: "...", "attente"?: 30}
-  -> {"reponse": "...", "fini": true|false}
+  {"action": "direct", "texte": "...", "image_b64"?: "...", "attente"?: 30,
+   "resultat_outil"?: {"name": "<r1 tool>", "content": "<what OS3 returned>"}}
+  -> {"reponse": "...", "fini": true|false, "tool_call"?: {"name": "...", "arguments": {...}}}
 Errors come back as {"erreur": "..."}.
+
+r1 device tools: when the assistant's answer holds an `R1_TOOL {...}` line (see r1_tools.py), the line
+is removed from the spoken text and, if the tool is on the allowlist, handed back as `tool_call` for the
+bridge to return to OS3. `resultat_outil` passes the result of such a call back to the assistant.
 """
 import base64
 import datetime
@@ -19,7 +24,8 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from messenger import HERE, USER, clean, guess_lang, herdr, list_agents, resolve_role, say  # noqa: E402
+from messenger import CONFIG, HERE, USER, clean, guess_lang, herdr, list_agents, resolve_role, say  # noqa: E402
+import r1_tools  # noqa: E402
 
 JOURNAL = os.path.join(HERE, "journal.log")
 LAST_SENT = os.path.join(HERE, "last-sent.json")
@@ -84,7 +90,9 @@ def strip_tui(text):
     kept = []
     for l in text.splitlines():
         l = re.sub(r"\s+\d{1,2}:\d{2}\s?(AM|PM)?\s*$", "", l).strip()
-        if not l or l[0] in "│╭╰─❯" or l.startswith(("Worked for", "Shift+Tab", "Enter:send", "Weekly limit")):
+        if not l or l[0] in "│╭╰─❯▾" or l.startswith(("Worked for", "Shift+Tab", "Enter:send", "Weekly limit")):
+            continue
+        if re.match(r"^[^\w\s]?\s*(Run|Tasks?)\b.*\s\d+s$", l) or re.match(r"^Tasks? \d+$", l):  # agent task list
             continue
         if l[0] in "◆◈●⏺✻" or l.startswith(("Thought for", "Ran ", "Explored")):
             kept = []  # a tool step: only the answer written after the last one counts
@@ -114,14 +122,37 @@ def keep_photo(b64, lang):
     return path, None
 
 
+def with_tool_call(reply, lang):
+    """Take an `R1_TOOL {...}` line out of the assistant's answer; hand it back if it is allowed."""
+    spoken, call, err = r1_tools.parse_marker(reply)
+    out = {"reponse": spoken, "fini": True}
+    if err:
+        log(f"-> r1 tool refused: {err}")
+        out["reponse"] = (spoken + " " if spoken else "") + say("tool_refused", lang)
+    elif call:
+        log(f"-> r1 tool asked: {call['name']} {json.dumps(call['arguments'], ensure_ascii=False)[:200]}")
+        out["tool_call"] = call
+    return out
+
+
 def direct_to_agent(a, d):
     """Forward an r1 request to a resolved herdr agent dict `a` and return its reply."""
-    text = (d.get("texte") or "").strip()
-    said = re.findall(r"<user\b[^>]*>(.*?)</user>", text, re.S)  # OS3 wraps the sentence with its own context
-    if said:
-        text = said[-1].strip()
-    text = text[:1200]
-    lang = guess_lang(text)
+    result = d.get("resultat_outil")
+    if result is not None:  # what OS3 returned for an r1 tool the assistant asked for
+        if not isinstance(result, dict) or result.get("name") not in r1_tools.ALLOWED:
+            log("-> tool result refused: not an allowed r1 tool")
+            return {"erreur": "tool result refused"}
+        content = r1_tools.result_text(result.get("content"))
+        lang = CONFIG["lang"]
+        text = say("tool_result", lang, name=result["name"], content=content or "-")
+        log(f"-> r1 tool result: {result['name']} ({len(content)} characters)")
+    else:
+        text = r1_tools.CONTEXT.sub("", d.get("texte") or "").strip()  # OS3's own context is not for the agent
+        said = re.findall(r"<user\b[^>]*>(.*?)</user>", text, re.S)  # OS3 wraps the sentence with its own context
+        if said:
+            text = said[-1].strip()
+        text = text[:1200]
+        lang = guess_lang(text)
     if not a:
         log("-> direct refused: no assistant")
         return {"reponse": say("no_assistant", lang), "fini": True}
@@ -143,7 +174,10 @@ def direct_to_agent(a, d):
         r = wait_for_reply(a, 5)
         sent[pane]["inacheve"] = False
         write_json(LAST_SENT, sent)
-        return {"reponse": strip_tui(r["reponse"]) or say("done_nothing", lang), "fini": True}
+        out = with_tool_call(strip_tui(r["reponse"]), lang)
+        if not out["reponse"] and "tool_call" not in out:
+            out["reponse"] = say("done_nothing", lang)
+        return out
     if busy:  # already working: don't stack prompts, wait for the answer in progress
         log(f"-> direct: {label(a)} already working, waiting for its current answer")
     else:
@@ -163,7 +197,13 @@ def direct_to_agent(a, d):
         reply = say("working", lang)
     if busy:
         reply = say("finishing_previous", lang) + reply
-    return {"reponse": reply, "fini": r["fini"]}
+    if not r["fini"]:
+        return {"reponse": reply, "fini": False}
+    out = with_tool_call(reply, lang)
+    if busy and "tool_call" in out:  # a call meant for the previous sentence: don't run it on this one
+        log("-> r1 tool dropped: it answered the previous request")
+        del out["tool_call"]
+    return out
 
 
 def direct(d):

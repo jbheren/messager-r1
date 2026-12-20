@@ -1,0 +1,346 @@
+[
+ {
+  "type": "function",
+  "function": {
+   "name": "change_device_settings",
+   "description": "Change the settings of a device.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "volume": {
+      "type": "object",
+      "properties": {
+       "operation": {
+        "type": "string",
+        "enum": [
+         "set",
+         "increase",
+         "decrease"
+        ]
+       },
+       "value": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "operation",
+       "value"
+      ]
+     },
+     "brightness": {
+      "type": "object",
+      "properties": {
+       "operation": {
+        "type": "string",
+        "enum": [
+         "set",
+         "increase",
+         "decrease"
+        ]
+       },
+       "value": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "operation",
+       "value"
+      ]
+     },
+     "bluetooth": {
+      "type": "boolean"
+     },
+     "wifi": {
+      "type": "boolean"
+     },
+     "cellular": {
+      "type": "boolean"
+     },
+     "roaming": {
+      "type": "boolean"
+     },
+     "timezone": {
+      "type": "string"
+     },
+     "terminal_mode": {
+      "type": "boolean"
+     }
+    },
+    "additionalProperties": false
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "manage_alarm",
+   "description": "Set or show alarms.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "date": {
+      "type": "string"
+     },
+     "action": {
+      "type": "string",
+      "enum": [
+       "set",
+       "show"
+      ]
+     },
+     "time": {
+      "type": "integer"
+     },
+     "repeating_days": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "action"
+    ],
+    "additionalProperties": false
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "manage_timer",
+   "description": "Device timer.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "repeat": {
+      "type": "boolean"
+     },
+     "action": {
+      "type": "string",
+      "enum": [
+       "set",
+       "pause",
+       "resume",
+       "cancel",
+       "read"
+      ]
+     },
+     "hours": {
+      "type": "integer"
+     },
+     "minutes": {
+      "type": "integer"
+     },
+     "seconds": {
+      "type": "integer"
+     },
+     "target_datetime": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "action"
+    ],
+    "additionalProperties": false
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "manage_reminder",
+   "description": "Reminders.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "date": {
+      "type": "string"
+     },
+     "repeating_days": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "action": {
+      "type": "string",
+      "enum": [
+       "set",
+       "show"
+      ]
+     },
+     "title": {
+      "type": "string"
+     },
+     "description": {
+      "type": "string"
+     },
+     "time": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "action"
+    ],
+    "additionalProperties": false
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "play_music",
+   "description": "Play music.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "query": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "query"
+    ],
+    "additionalProperties": false
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "control_music",
+   "description": "Control playback.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "action": {
+      "type": "string",
+      "enum": [
+       "pause",
+       "resume",
+       "next",
+       "previous"
+      ]
+     }
+    },
+    "required": [
+     "action"
+    ],
+    "additionalProperties": false
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "open_device_menu",
+   "description": "Open a device menu.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "menu": {
+      "type": "string",
+      "enum": [
+       "security",
+       "poweroff",
+       "settings"
+      ]
+     }
+    },
+    "required": [
+     "menu"
+    ],
+    "additionalProperties": false
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "open_photos",
+   "description": "Open the photos card.",
+   "parameters": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "start_meeting_assistant",
+   "description": "Meeting assistant.",
+   "parameters": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "get_current_location",
+   "description": "User location.",
+   "parameters": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "save_note_in_journal",
+   "description": "Journal entry.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "title": {
+      "type": "string"
+     },
+     "content": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "title",
+     "content"
+    ],
+    "additionalProperties": false
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "shell",
+   "description": "Run a command on a node.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "command": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "command"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "ping",
+   "description": "Connection check.",
+   "parameters": {
+    "type": "object",
+    "properties": {}
+   }
+  }
+ }
+]

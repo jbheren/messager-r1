@@ -93,6 +93,28 @@ Suivi en direct côté `herdr` : `tail -F journal.log`.
 
 ---
 
+## Outils du r1 (liste blanche)
+
+L'assistant peut aussi agir **sur le r1 lui-même** : minuteur, alarme, rappel, volume et luminosité,
+musique, carte photos, enregistreur de réunion, note dans le journal du r1, et position de l'utilisateur.
+Il termine sa réponse par une ligne `R1_TOOL {"name": "...", "arguments": {...}}` (voir
+[assistant/AGENTS.md](assistant/AGENTS.md)) ; le relais retire cette ligne, le pont la renvoie à OS3 sous
+forme de `tool_calls` OpenAI, OS3 l'exécute sur le r1 et renvoie le résultat, puis le r1 dit le texte de
+l'assistant (pour un outil de lecture comme la position, le résultat repart à l'assistant, qui répond).
+
+| Autorisés | Refusés (par le relais *et* par le pont) |
+|---|---|
+| `manage_timer`, `manage_alarm`, `manage_reminder`, `play_music`, `control_music`, `open_photos`, `start_meeting_assistant`, `save_note_in_journal`, `get_current_location`, `change_device_settings` (volume, luminosité 0,0–1,0, bluetooth, fuseau horaire) | tout le reste de ce qu'offre OS3 : `shell`, `file_read`, `find`, `grep`, `ls`, `web_agent`, `call_found_tool`, `create_task`… ; `open_device_menu` (écrans PIN et extinction) ; dans `change_device_settings` : `wifi`, `cellular`, `roaming`, `terminal_mode` |
+
+Chaque appel est vérifié trois fois : le relais ne rend que les appels de la liste blanche ; le pont la
+revérifie, **et** vérifie qu'OS3 a bien proposé cet outil dans la requête en cours et que les arguments
+respectent son schéma (clés requises, types, valeurs permises) ; OS3 n'exécute que ses propres outils.
+Trois appels d'outil de suite au plus par phrase. La liste est dans [`r1_tools.py`](r1_tools.py) (et,
+tenue à l'identique, dans `windows/r1-bridge.ps1`).
+
+Tests : `python3 -m unittest discover -s tests -v` (liste blanche, relais, pont Python en simulation) ;
+sous Windows, `powershell -NoProfile -ExecutionPolicy Bypass -File windows\test-r1-bridge.ps1`.
+
 ## Fichiers
 
 | Fichier | Rôle |
@@ -100,24 +122,26 @@ Suivi en direct côté `herdr` : `tail -F journal.log`.
 | `SKILL.md` | Skill d'installation lisible par un agent IA (couvre le `rabbit agent` officiel + `messager-r1`, démarrage rapide & SSH cloisonné). |
 | `r1_bridge.py` | Pont principal + mini-interface web locale (`http://127.0.0.1:8091/`, Python 3.8+ stdlib seule). Tourne en direct (`python3 r1_bridge.py --open`) ou par SSH (`--host user@machine`). |
 | `herdr_relay.py` | Relais + commande forcée SSH côté `herdr` (transmet texte + photos JPEG/PNG ≤ 8 Mo, attend 30 s max, nettoie le TUI, journalise dans `journal.log`). |
+| `r1_tools.py` | Liste blanche des outils du r1, lecture de la ligne `R1_TOOL` et contrôle des arguments, partagés par le relais et le pont Python. |
+| `tests/` | Tests automatiques (`unittest`, stdlib) et un échantillon des schémas d'outils d'OS3. |
 | `messenger.py` | Fonctions partagées (config, détection FR/EN, appels `herdr`, résolution des rôles). |
 | `assistant/AGENTS.md` | Consignes voix prêtes à l'emploi pour le volet assistant (réglages perso dans `assistant/AGENTS.local.md`, ignoré par git). |
 | `role`, `*.example.json` | Utilitaires de config/rôles pour le mode relais SSH. |
 | `unix/` | Création de clé & service launchd/systemd pour le mode SSH macOS/Linux. |
-| `windows/` | Pont PowerShell natif (`r1-bridge.ps1`) + scripts compte/tâche pour Windows. |
+| `windows/` | Pont PowerShell natif (`r1-bridge.ps1`, même liste blanche) + son test en simulation (`test-r1-bridge.ps1`) + scripts compte/tâche pour Windows. |
 
 ## Limites connues & état
 
 - **Délai voix de 30 s** : le r1 coupe vers 60 s ; le pont rend la main vers 30 s (« j'y travaille, redemande-moi : alors ? ») et la phrase courte suivante récupère la réponse terminée sans relancer l'agent.
-- **Réponses texte seul aujourd'hui** : le pont renvoie actuellement du texte brut (plus le `ping` de validation OS3) et n'émet pas encore de `tool_calls`.
+- **Outils du r1** : validés en conditions réelles sur un vrai r1 (pont Windows + relais Linux `herdr`) et couverts par les tests automatiques des ponts Python et PowerShell.
 - **Pas de push** : OS3 ne permet pas encore de pousser un message spontané vers le r1.
 - **État** : pont Windows + relais Linux `herdr` utilisé au quotidien avec un vrai r1 (~11 s voix, ~26 s photo). `r1_bridge.py` testé sous Linux (`--dry-run` + relais local), en attente d'un essai réel avec le rabbit agent macOS.
 
 ## Feuille de route
 
-1. **Priorité — Gestion des outils matériels du r1 dans le pont (liste blanche)** : OS3 envoie ~52 outils au modèle `main`, dont **11 outils exécutés directement sur le boîtier r1** (`change_device_settings`, `manage_alarm`, `manage_timer`, `manage_reminder`, `play_music`, `control_music`, `open_device_menu`, `open_photos`, `start_meeting_assistant`, `get_current_location`, `save_note_in_journal`), à côté des outils machine (`shell`, `file_read`, etc.). Prochaine étape : permettre à l'assistant `herdr` de renvoyer un `tool_calls` limité strictement à une liste blanche d'outils r1 sûrs, tout en gardant les outils machine bloqués.
-2. **Plugin natif `herdr` (`herdr-plugin.toml`)** : ajouter le manifeste et le topic `herdr-plugin` pour permettre `herdr plugin install jbheren/messager-r1` (démarrage auto, raccourci pour basculer le volet cible, volet de logs en direct).
-3. **Veille `r1 rebirth` & `os3-user-api`** : réévaluer les notifications proactives et les évolutions d'OS3 à leur sortie.
+1. **Plugin natif `herdr` (`herdr-plugin.toml`)** : ajouter le manifeste et le topic `herdr-plugin` pour permettre `herdr plugin install jbheren/messager-r1` (démarrage auto, raccourci pour basculer le volet cible, volet de logs en direct).
+2. **Veille `r1 rebirth` & `os3-user-api`** : réévaluer les notifications proactives et les évolutions d'OS3 à leur sortie.
+3. **Réévaluer les outils r1 écartés** : décider plus tard du sort de `terminal_mode` et d'`open_device_menu` (exclus de la liste blanche pour l'instant).
 
 ## Licence
 

@@ -83,6 +83,15 @@ MESSAGES = {
         "fr": "(photo jointe, prise avec le r1 : {path} ; regarde-la)",
         "en": "(photo attached, taken with the r1: {path}; look at it)",
     },
+    "tool_result": {
+        "fr": "{user} (r1) — résultat de l'outil r1 {name} : {content}",
+        "en": "{user} (r1) — result of the r1 tool {name}: {content}",
+    },
+    "tool_refused": {
+        "fr": "(Je n'ai pas pu agir sur le r1 : action non autorisée.)",
+        "en": "(I couldn't act on the r1: action not allowed.)",
+    },
+    "tool_done": {"fr": "C'est fait.", "en": "Done."},
     "bad_base64": {"fr": "image illisible", "en": "unreadable image"},
     "too_big": {"fr": "image vide ou trop grosse (8 Mo au plus)", "en": "empty or too large image (8 MB max)"},
     "bad_format": {"fr": "format refusé (JPEG ou PNG seulement)", "en": "format refused (JPEG or PNG only)"},

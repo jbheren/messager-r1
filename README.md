@@ -93,6 +93,27 @@ Watch live activity on the `herdr` side with `tail -F journal.log`.
 
 ---
 
+## r1 device tools (allowlist)
+
+The assistant can also act **on the r1 itself**: timer, alarm, reminder, volume and brightness, music,
+photos card, meeting recorder, a note in the r1 journal, and the user's location. It ends its answer with
+one line `R1_TOOL {"name": "...", "arguments": {...}}` (see [assistant/AGENTS.md](assistant/AGENTS.md));
+the relay takes that line out, the bridge returns it to OS3 as an OpenAI `tool_calls` entry, OS3 runs it
+on the r1 and sends the result back, and the r1 says the assistant's text (or, for reading tools such as
+the location, the result goes back to the assistant, which answers).
+
+| Allowed | Refused (by the relay *and* the bridge) |
+|---|---|
+| `manage_timer`, `manage_alarm`, `manage_reminder`, `play_music`, `control_music`, `open_photos`, `start_meeting_assistant`, `save_note_in_journal`, `get_current_location`, `change_device_settings` (volume, brightness 0.0–1.0, bluetooth, timezone) | everything else OS3 offers: `shell`, `file_read`, `find`, `grep`, `ls`, `web_agent`, `call_found_tool`, `create_task`…; `open_device_menu` (PIN / power-off screens); in `change_device_settings`: `wifi`, `cellular`, `roaming`, `terminal_mode` |
+
+Each call is checked three times: the relay only hands back allowlisted calls; the bridge checks it again,
+**and** checks that OS3 offered that tool in the current request and that the arguments fit its schema
+(required keys, types, enums); OS3 only runs tools it declared. At most 3 tool calls in a row per
+sentence. The list lives in [`r1_tools.py`](r1_tools.py) (and, in step, in `windows/r1-bridge.ps1`).
+
+Tests: `python3 -m unittest discover -s tests -v` (allowlist, relay, Python bridge in dry run);
+on Windows, `powershell -NoProfile -ExecutionPolicy Bypass -File windows\test-r1-bridge.ps1`.
+
 ## Files
 
 | File | Role |
@@ -100,24 +121,26 @@ Watch live activity on the `herdr` side with `tail -F journal.log`.
 | `SKILL.md` | Agent-readable install & setup skill (covers Rabbit's `rabbit agent` + `messager-r1`, quick start & hardened SSH). |
 | `r1_bridge.py` | Main bridge + built-in local web UI (`http://127.0.0.1:8091/`, Python 3.8+ stdlib only). Runs standalone (`python3 r1_bridge.py --open`) or over SSH (`--host user@machine`). |
 | `herdr_relay.py` | Relay + SSH forced command on the `herdr` side (forwards text + JPEG/PNG photos up to 8 MB, waits 30 s max, strips TUI chrome, logs to `journal.log`). |
+| `r1_tools.py` | Allowlist of r1 device tools, `R1_TOOL` line parser and argument checks, shared by the relay and the Python bridge. |
+| `tests/` | Automated tests (stdlib `unittest`) and a sample of OS3 tool schemas. |
 | `messenger.py` | Small helper module (config, FR/EN language detection, `herdr` CLI calls, role lookup). |
 | `assistant/AGENTS.md` | Ready-to-use voice instructions for the assistant pane (personal overrides go in gitignored `assistant/AGENTS.local.md`). |
 | `role`, `*.example.json` | Optional config/role helpers for the SSH relay mode. |
 | `unix/` | Key setup & launchd/systemd login service scripts for macOS/Linux SSH mode. |
-| `windows/` | Native PowerShell bridge (`r1-bridge.ps1`) + account/task scripts for Windows rabbit-agent hosts. |
+| `windows/` | Native PowerShell bridge (`r1-bridge.ps1`, same allowlist) + its dry-run test (`test-r1-bridge.ps1`) + account/task scripts for Windows rabbit-agent hosts. |
 
 ## Known limits & status
 
 - **30 s voice window**: the r1 times out around 60 s, so the bridge hands back around 30 s ("still working, ask again: so?") and your next short follow-up (`so?` / `alors ?`) fetches the finished answer without re-prompting.
-- **Text-only replies today**: the bridge currently returns plain text (plus OS3's `ping` check) and does not emit `tool_calls` yet.
+- **r1 device tools**: verified live on a real r1 (Windows bridge + Linux `herdr` relay) and covered by automated dry-run tests on both Python and PowerShell bridges.
 - **No push notifications**: OS3 offers no way to push an unsolicited message back to the r1.
 - **Platform status**: Windows bridge + Linux `herdr` relay runs daily with a real r1 (~11 s voice, ~26 s photo). `r1_bridge.py` has been tested on Linux (`--dry-run` + local relay) and awaits live verification against the macOS rabbit agent.
 
 ## Roadmap
 
-1. **Priority — Allowlisted r1 device tool calls in the bridge**: OS3 passes ~52 tool definitions to the `main` model — including **11 hardware/device tools** executed directly on the r1 (`change_device_settings`, `manage_alarm`, `manage_timer`, `manage_reminder`, `play_music`, `control_music`, `open_device_menu`, `open_photos`, `start_meeting_assistant`, `get_current_location`, `save_note_in_journal`) alongside host tools (`shell`, `file_read`, etc.). Next step: let the `herdr` assistant emit `tool_calls` strictly for an explicit allowlist of safe r1 device tools, while keeping host tools blocked.
-2. **Native `herdr` plugin (`herdr-plugin.toml`)**: ship a manifest + `herdr-plugin` topic so users can run `herdr plugin install jbheren/messager-r1` with auto-start, a quick-switch action to bind the current pane to the r1, and a live log pane.
-3. **Watch `r1 rebirth` & `os3-user-api`**: revisit proactive notifications and OS3 changes once Rabbit ships them.
+1. **Native `herdr` plugin (`herdr-plugin.toml`)**: ship a manifest + `herdr-plugin` topic so users can run `herdr plugin install jbheren/messager-r1` with auto-start, a quick-switch action to bind the current pane to the r1, and a live log pane.
+2. **Watch `r1 rebirth` & `os3-user-api`**: revisit proactive notifications and OS3 changes once Rabbit ships them.
+3. **Review excluded r1 tools**: re-evaluate `terminal_mode` and `open_device_menu` (kept out of the allowlist for now).
 
 ## License
 

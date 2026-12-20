@@ -15,6 +15,11 @@ Two ways to run it (Python 3.8+, standard library only):
        MESSAGER_HOST=user@herdr-machine python3 r1_bridge.py
 
 OS3 settings: main -> local model, URL http://127.0.0.1:8091/v1, model "herdr-assistant".
+
+r1 device tools: when the agent asks for one (see r1_tools.py) and it is allowed and offered by OS3 in
+the current request, the bridge returns it to OS3 as an OpenAI tool call; OS3 runs it on the r1 and
+sends the result back (role=tool), and the bridge then says the agent's text, or passes the result
+back to the agent for tools that read something.
 """
 import argparse
 import base64
@@ -32,6 +37,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import r1_tools  # noqa: E402
+from messenger import guess_lang, say  # noqa: E402
 PHOTO_MAX = 8 * 1024 * 1024
 MODEL = "herdr-assistant"
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "messager-r1"
@@ -43,6 +51,8 @@ OPTS = None
 LOCAL_RELAY = None      # tuple (herdr_relay_module, active_pane_id) in local mode
 STATE_LOCK = threading.Lock()
 EVENTS = deque(maxlen=25)
+PENDING = {}            # tool call id -> {"name", "say", "t"}: what to say once OS3 has run it
+PENDING_TTL = 600
 
 FAVICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
   <rect x="1.5" y="1.5" width="29" height="29" rx="5" fill="#1a1b26" stroke="#ff5a1f" stroke-width="2"/>
@@ -345,6 +355,11 @@ def call_relay(payload):
     """Forward the payload to herdr: dry-run, local in-process, or SSH forced command."""
     if OPTS.dry_run:
         time.sleep(0.5)
+        if payload.get("resultat_outil"):
+            r = payload["resultat_outil"]
+            return {"reponse": f"received (dry run): result of {r['name']}: {r.get('content')}"}
+        if payload.get("texte", "").startswith("DRYRUN_RELAY "):  # tests: the relay answer to fake
+            return json.loads(payload["texte"][len("DRYRUN_RELAY "):])
         img = f" [image, {len(payload['image_b64'])} base64 chars]" if payload.get("image_b64") else ""
         return {"reponse": f"received (dry run): {payload['texte']}{img}"}
     with STATE_LOCK:
@@ -523,19 +538,78 @@ class Bridge(BaseHTTPRequestHandler):
             return
         self.send(404, "application/json", '{"error":"not found"}')
 
+    def from_relay(self, rel, msgs, offered, rid, lang):
+        """Turn a relay answer into (spoken reply, OpenAI tool call or None)."""
+        reply = (rel.get("reponse") or "").strip()
+        tc = rel.get("tool_call")
+        if not tc:
+            return reply or "The bridge got no answer.", None
+        name, args = tc.get("name"), tc.get("arguments")
+        err = r1_tools.check_call(name, args, offered)
+        if not err and r1_tools.calls_since_user(msgs) >= r1_tools.MAX_CHAIN:
+            err = f"more than {r1_tools.MAX_CHAIN} r1 tools in a row"
+        if err:
+            log(f"r1 tool refused: {err}")
+            record_event(f"r1 tool refused: {name}", "refused", ok=False)
+            return (reply + " " if reply else "") + say("tool_refused", lang), None
+        cid = "call_" + rid[7:]
+        now = time.time()
+        with STATE_LOCK:
+            for k in [k for k, v in PENDING.items() if now - v["t"] > PENDING_TTL]:
+                del PENDING[k]
+            PENDING[cid] = {"name": name, "say": reply, "t": now}
+        log(f"r1 tool: returned a call to {name} {json.dumps(args, ensure_ascii=False)[:200]}")
+        return None, {"id": cid, "type": "function",
+                      "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}}
+
+    def after_r1_tool(self, answered, msgs, offered, rid, lang):
+        """OS3 ran an r1 tool we asked for: say the agent's text, or give the result back to it."""
+        cid, name, _ = answered
+        content = r1_tools.result_text(msgs[-1].get("content"))
+        with STATE_LOCK:
+            pending = PENDING.pop(cid, None)
+        failed = re.search(r"(?i)\b(error|erreur|failed|échec|denied|refused)\b", content or "")
+        log(f"r1 tool result: {name} ({len(content)} characters{', looks like a failure' if failed else ''})")
+        if pending and pending["say"] and name not in r1_tools.READ_TOOLS and not failed:
+            return pending["say"], None
+        rel = call_relay({"action": "direct", "texte": "", "attente": OPTS.wait,
+                          "resultat_outil": {"name": name, "content": content}})
+        return self.from_relay(rel, msgs, offered, rid, lang)
+
     def complete(self, body):
         msgs = body.get("messages") or []
+        trailing_context = len(msgs) - len(r1_tools.without_context(msgs))
+        msgs = r1_tools.without_context(msgs)  # OS3's context-only messages are not the user speaking
         users = [m for m in msgs if m.get("role") == "user"]
         sentence = text_of(users[-1].get("content")) if users else ""
-        tools = [t.get("function", {}).get("name", "") for t in body.get("tools") or []]
+        offered = body.get("tools") or []
+        tools = r1_tools.tool_names(offered)
         stream = bool(body.get("stream"))
-        log(f"request: {len(msgs)} messages (last: {msgs[-1].get('role') if msgs else '-'}), "
+        log(f"request: {len(msgs)} messages (last: {msgs[-1].get('role') if msgs else '-'}"
+            f"{f', +{trailing_context} context-only' if trailing_context else ''}), "
             f"tools [{','.join(tools) or '-'}], stream={stream}, last sentence: {sentence[:160]}")
         ping_tool = next((n for n in tools if "ping" in n.lower()), None)
         rid = "bridge-" + uuid.uuid4().hex[:12]
         created, t0 = int(time.time()), time.time()
         call, reply, has_photo = None, None, False
-        if msgs and msgs[-1].get("role") == "tool":
+        lang = guess_lang(re.sub(r"<[^>]+>", " ", sentence))
+        is_result = bool(msgs) and msgs[-1].get("role") == "tool"
+        answered = r1_tools.call_of_result(msgs) if is_result else None
+        last_call = (msgs[-1].get("tool_calls") or [{}])[0] if msgs and msgs[-1].get("role") == "assistant" else {}
+        last_name = (last_call.get("function") or {}).get("name")
+        if is_result and answered and answered[1] in r1_tools.ALLOWED:
+            reply, call = self.after_r1_tool(answered, msgs, offered, rid, lang)
+        elif last_name in r1_tools.ALLOWED:
+            # OS3 ran the tool but sent no result: say the assistant's text (or "done") rather than relay context
+            with STATE_LOCK:
+                pending = PENDING.pop(last_call.get("id"), None)
+            reply = (pending or {}).get("say") or say("tool_done", lang)
+            log(f"r1 tool {last_name}: no result message from OS3, said the assistant's text")
+        elif trailing_context and not is_result:
+            # OS3 context with no r1 tool just before: never re-send the user's previous sentence
+            reply = ""
+            log("OS3 context-only message: answered without the relay")
+        elif is_result:
             reply = "ok"
             log("OS3 check: tool result received, answered \"ok\" without the relay")
         elif ping_tool and "ping" in sentence.lower():
@@ -548,7 +622,7 @@ class Bridge(BaseHTTPRequestHandler):
                 has_photo = True
                 payload["image_b64"] = photo["b64"]
                 log(f"photo: {photo['size'] // 1024} KB, from {photo['source']}")
-            reply = call_relay(payload).get("reponse") or "The bridge got no answer."
+            reply, call = self.from_relay(call_relay(payload), msgs, offered, rid, lang)
         finish = "tool_calls" if call else "stop"
         if stream:
             delta = ({"role": "assistant", "tool_calls": [dict(index=0, **call)]} if call
@@ -569,9 +643,11 @@ class Bridge(BaseHTTPRequestHandler):
         elapsed = time.time() - t0
         what = f"call to {call['function']['name']}" if call else f"{len(reply)} characters"
         log(f"answer: {what} in {elapsed:.1f} s")
-        if call:
+        if call and call["function"]["name"] in r1_tools.ALLOWED:
+            record_event(f"r1 tool: {call['function']['name']}", f"{elapsed:.1f} s")
+        elif call:
             record_event("OS3 ping check", "ok")
-        elif msgs and msgs[-1].get("role") == "tool":
+        elif is_result:
             pass
         else:
             clean_preview = re.sub(r"<[^>]+>", " ", sentence).strip()

@@ -21,3 +21,4 @@ roles.new.json
 # Internal work notes
 brief-*.md
 rapport-*.md
+tests/.state/
