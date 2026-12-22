@@ -71,6 +71,10 @@ flowchart LR
   Relay --> Assistant[herdr assistant pane]
 ```
 
+**Single Linux machine (recommended there)**: after `config.json` and `roles.json` are set up (step 1 below),
+`sudo ./unix/setup_linux_account.sh` does steps 2 to 4 in one go, then you install the rabbit agent under
+`rabbit-r1`. See [unix/README.md](unix/README.md#single-linux-machine-one-script).
+
 1. **On the `herdr` account/machine**:
    ```sh
    cp config.example.json config.json
@@ -126,15 +130,15 @@ on Windows, `powershell -NoProfile -ExecutionPolicy Bypass -File windows\test-r1
 | `messenger.py` | Small helper module (config, FR/EN language detection, `herdr` CLI calls, role lookup). |
 | `assistant/AGENTS.md` | Ready-to-use voice instructions for the assistant pane (personal overrides go in gitignored `assistant/AGENTS.local.md`). |
 | `role`, `*.example.json` | Optional config/role helpers for the SSH relay mode. |
-| `unix/` | Key setup & launchd/systemd login service scripts for macOS/Linux SSH mode. |
+| `unix/` | One-shot hardened setup for a single Linux machine (`setup_linux_account.sh`), plus key setup & launchd/systemd service scripts for macOS/Linux SSH mode. |
 | `windows/` | Native PowerShell bridge (`r1-bridge.ps1`, same allowlist) + its dry-run test (`test-r1-bridge.ps1`) + account/task scripts for Windows rabbit-agent hosts. |
 
 ## Known limits & status
 
 - **30 s voice window**: the r1 times out around 60 s, so the bridge hands back around 30 s ("still working, ask again: so?") and your next short follow-up (`so?` / `alors ?`) fetches the finished answer without re-prompting.
-- **r1 device tools**: verified live on a real r1 (Windows bridge + Linux `herdr` relay) and covered by automated dry-run tests on both Python and PowerShell bridges.
+- **r1 device tools**: verified live on a real r1 (Windows bridge, and the timer on the Linux bridge) and covered by automated dry-run tests on both Python and PowerShell bridges.
 - **No push notifications**: OS3 offers no way to push an unsolicited message back to the r1.
-- **Platform status**: Windows bridge + Linux `herdr` relay runs daily with a real r1 (~11 s voice, ~26 s photo). `r1_bridge.py` has been tested on Linux (`--dry-run` + local relay) and awaits live verification against the macOS rabbit agent.
+- **Platform status**: verified live with a real r1 on a single Linux machine (Arch-based Omarchy, rabbit agent 0.1.19, dedicated account; first runs: 9 to 25 s voice, ~26 s photo) and with the Windows bridge + Linux `herdr` relay (~11 s voice, ~26 s photo). macOS: unit tests pass, not yet tried with the rabbit agent.
 
 ## Roadmap
 

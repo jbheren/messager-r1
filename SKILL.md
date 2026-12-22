@@ -84,6 +84,11 @@ cd messager-r1
 
 ### Path B — Hardened setup (dedicated standard account, same machine or two machines)
 
+**Single Linux machine**: do step 1 below, then have the user run `sudo ./unix/setup_linux_account.sh`, which
+covers steps 2 to 4. In that case, do Step 1 of this skill (rabbit agent) *after* the script, following
+[unix/README.md](unix/README.md). Never ask the user to paste the OS3 install command in the chat: it holds a
+pairing token.
+
 1. **On the `herdr` account/machine**:
    ```sh
    cp config.example.json config.json

@@ -71,6 +71,10 @@ flowchart LR
   Relay --> Assistant[volet assistant herdr]
 ```
 
+**Une seule machine Linux (recommandé dans ce cas)** : une fois `config.json` et `roles.json` en place (étape 1
+ci-dessous), `sudo ./unix/setup_linux_account.sh` fait les étapes 2 à 4 d'un coup ; il reste à installer le
+rabbit agent sous `rabbit-r1`. Voir [unix/README.md](unix/README.md#single-linux-machine-one-script) (en anglais).
+
 1. **Sur le compte / la machine `herdr`** :
    ```sh
    cp config.example.json config.json
@@ -127,15 +131,15 @@ sous Windows, `powershell -NoProfile -ExecutionPolicy Bypass -File windows\test-
 | `messenger.py` | Fonctions partagées (config, détection FR/EN, appels `herdr`, résolution des rôles). |
 | `assistant/AGENTS.md` | Consignes voix prêtes à l'emploi pour le volet assistant (réglages perso dans `assistant/AGENTS.local.md`, ignoré par git). |
 | `role`, `*.example.json` | Utilitaires de config/rôles pour le mode relais SSH. |
-| `unix/` | Création de clé & service launchd/systemd pour le mode SSH macOS/Linux. |
+| `unix/` | Installation cloisonnée en un script pour une seule machine Linux (`setup_linux_account.sh`), plus création de clé & service launchd/systemd pour le mode SSH macOS/Linux. |
 | `windows/` | Pont PowerShell natif (`r1-bridge.ps1`, même liste blanche) + son test en simulation (`test-r1-bridge.ps1`) + scripts compte/tâche pour Windows. |
 
 ## Limites connues & état
 
 - **Délai voix de 30 s** : le r1 coupe vers 60 s ; le pont rend la main vers 30 s (« j'y travaille, redemande-moi : alors ? ») et la phrase courte suivante récupère la réponse terminée sans relancer l'agent.
-- **Outils du r1** : validés en conditions réelles sur un vrai r1 (pont Windows + relais Linux `herdr`) et couverts par les tests automatiques des ponts Python et PowerShell.
+- **Outils du r1** : validés en conditions réelles sur un vrai r1 (pont Windows, et le minuteur avec le pont Linux) et couverts par les tests automatiques des ponts Python et PowerShell.
 - **Pas de push** : OS3 ne permet pas encore de pousser un message spontané vers le r1.
-- **État** : pont Windows + relais Linux `herdr` utilisé au quotidien avec un vrai r1 (~11 s voix, ~26 s photo). `r1_bridge.py` testé sous Linux (`--dry-run` + relais local), en attente d'un essai réel avec le rabbit agent macOS.
+- **État** : validé avec un vrai r1 sur une seule machine Linux (Omarchy, base Arch, rabbit agent 0.1.19, compte dédié ; premiers essais : 9 à 25 s voix, ~26 s photo) et avec le pont Windows + relais Linux `herdr` (~11 s voix, ~26 s photo). macOS : tests automatiques OK, pas encore essayé avec le rabbit agent.
 
 ## Feuille de route
 
