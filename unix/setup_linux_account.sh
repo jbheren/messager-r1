@@ -55,4 +55,6 @@ echo "5/5 checks"
 curl -fsS http://127.0.0.1:8091/v1/models; echo
 echo "Relay answer to an empty request (a refusal is expected):"
 echo '{}' | as ssh -T -i "$ahome/.ssh/messager_r1" -o BatchMode=yes "$owner@127.0.0.1" | head -c 300 || true
-echo; echo "Done. The rabbit agent is not installed yet."
+echo
+if [ -d "$ahome/.rabbit-agent" ]; then echo "Done. The rabbit agent is already installed."
+else echo "Done. Next: install the rabbit agent as $acct (see unix/README.md)."; fi

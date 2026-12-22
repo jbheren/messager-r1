@@ -246,6 +246,21 @@ class Bridge(unittest.TestCase):
         body["messages"] = [{"role": "user", "content": CTX}]
         self.assertEqual(self.post(body)["content"], "")
 
+    def test_memory_job_not_relayed(self):
+        job = "[Observation Time]\n2026-12-22 09:01 (UTC)\n\n[Recent Extracted Facts]\n- A fact. "
+        seen, real = [], self.b.call_relay
+        self.b.call_relay = lambda payload: seen.append(payload) or real(payload)
+        try:
+            for stream in (False, True):
+                r = self.post(self.convo(job + self.relay_says({"reponse": "relayed"}), stream))
+                self.assertFalse(r["content"])
+                self.assertIsNone(r["tool_calls"])
+            self.assertEqual(seen, [])
+            self.post(self.convo("What does [Observation Time] mean?"))  # the user may say these words
+            self.assertEqual(len(seen), 1)
+        finally:
+            self.b.call_relay = real
+
     def test_forbidden_tool_refused(self):
         r = self.post(self.convo(self.relay_says({"reponse": "OK.", "fini": True,
                                                   "tool_call": {"name": "shell", "arguments": {"command": "whoami"}}})))

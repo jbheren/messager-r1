@@ -383,6 +383,11 @@ def call_relay(payload):
     return json.loads(out)
 
 
+def is_memory_job(sentence):
+    """OS3's own memory upkeep, sent to the main model about once an hour: not the user speaking."""
+    return sentence.lstrip().startswith("[Observation Time]") and "[Recent Extracted Facts]" in sentence
+
+
 def text_of(content):
     if isinstance(content, str):
         return content
@@ -591,7 +596,7 @@ class Bridge(BaseHTTPRequestHandler):
         ping_tool = next((n for n in tools if "ping" in n.lower()), None)
         rid = "bridge-" + uuid.uuid4().hex[:12]
         created, t0 = int(time.time()), time.time()
-        call, reply, has_photo = None, None, False
+        call, reply, has_photo, memory_job = None, None, False, False
         lang = guess_lang(re.sub(r"<[^>]+>", " ", sentence))
         is_result = bool(msgs) and msgs[-1].get("role") == "tool"
         answered = r1_tools.call_of_result(msgs) if is_result else None
@@ -609,6 +614,10 @@ class Bridge(BaseHTTPRequestHandler):
             # OS3 context with no r1 tool just before: never re-send the user's previous sentence
             reply = ""
             log("OS3 context-only message: answered without the relay")
+        elif not is_result and is_memory_job(sentence):
+            memory_job, reply = True, ""  # no facts to add; never disturb the agent for it
+            log(f"OS3 memory job: answered empty without the relay (response_format: "
+                f"{(body.get('response_format') or {}).get('type', '-')})")
         elif is_result:
             reply = "ok"
             log("OS3 check: tool result received, answered \"ok\" without the relay")
@@ -647,6 +656,8 @@ class Bridge(BaseHTTPRequestHandler):
             record_event(f"r1 tool: {call['function']['name']}", f"{elapsed:.1f} s")
         elif call:
             record_event("OS3 ping check", "ok")
+        elif memory_job:
+            record_event("OS3 memory job", "not relayed")
         elif is_result:
             pass
         else:

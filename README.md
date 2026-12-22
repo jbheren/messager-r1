@@ -137,6 +137,7 @@ on Windows, `powershell -NoProfile -ExecutionPolicy Bypass -File windows\test-r1
 
 - **30 s voice window**: the r1 times out around 60 s, so the bridge hands back around 30 s ("still working, ask again: so?") and your next short follow-up (`so?` / `alors ?`) fetches the finished answer without re-prompting.
 - **r1 device tools**: verified live on a real r1 (Windows bridge, and the timer on the Linux bridge) and covered by automated dry-run tests on both Python and PowerShell bridges.
+- **OS3 memory**: OS3 regularly asks the main model to extract facts from past conversations. The Python bridge answers these requests with an empty text instead of disturbing your agent, so OS3 does not learn new facts this way (the Windows bridge still forwards them).
 - **No push notifications**: OS3 offers no way to push an unsolicited message back to the r1.
 - **Platform status**: verified live with a real r1 on a single Linux machine (Arch-based Omarchy, rabbit agent 0.1.19, dedicated account; first runs: 9 to 25 s voice, ~26 s photo) and with the Windows bridge + Linux `herdr` relay (~11 s voice, ~26 s photo). macOS: unit tests pass, not yet tried with the rabbit agent.
 

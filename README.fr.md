@@ -138,6 +138,7 @@ sous Windows, `powershell -NoProfile -ExecutionPolicy Bypass -File windows\test-
 
 - **Délai voix de 30 s** : le r1 coupe vers 60 s ; le pont rend la main vers 30 s (« j'y travaille, redemande-moi : alors ? ») et la phrase courte suivante récupère la réponse terminée sans relancer l'agent.
 - **Outils du r1** : validés en conditions réelles sur un vrai r1 (pont Windows, et le minuteur avec le pont Linux) et couverts par les tests automatiques des ponts Python et PowerShell.
+- **Mémoire d'OS3** : OS3 demande régulièrement au modèle principal d'extraire des faits des conversations passées. Le pont Python répond par un texte vide sans déranger votre agent ; OS3 n'apprend donc plus de faits par ce biais (le pont Windows les transmet encore).
 - **Pas de push** : OS3 ne permet pas encore de pousser un message spontané vers le r1.
 - **État** : validé avec un vrai r1 sur une seule machine Linux (Omarchy, base Arch, rabbit agent 0.1.19, compte dédié ; premiers essais : 9 à 25 s voix, ~26 s photo) et avec le pont Windows + relais Linux `herdr` (~11 s voix, ~26 s photo). macOS : tests automatiques OK, pas encore essayé avec le rabbit agent.
 
