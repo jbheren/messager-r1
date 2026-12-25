@@ -34,7 +34,7 @@ python3 r1_bridge.py --open
 ```
 `r1_bridge.py` lists your open `herdr` agents (or pass `--pane <pane_id>` directly) and opens a lightweight local web UI at **`http://127.0.0.1:8091/`** (copy OS3 settings in 1 click, switch the target `herdr` agent live, send a quick test, watch live activity; use `--no-ui` for API-only headless mode).
 
-*(Tip: open that agent in `assistant/` so it reads [assistant/AGENTS.md](assistant/AGENTS.md) — short spoken answers, read-only by default, explicit voice confirmation before messaging another agent.)*
+*(Open that agent in `assistant/` so it reads [assistant/AGENTS.md](assistant/AGENTS.md) — short spoken answers, read-only by default, explicit voice confirmation before messaging another agent.)*
 
 ### 3. Point OS3 to the local bridge
 In **OS3 settings** → **main model** → custom local model:
@@ -56,7 +56,7 @@ flowchart LR
 ## Security warning (about Rabbit's `rabbit agent`) & sandboxing
 
 > **Important — this warning is about Rabbit's official `rabbit agent` app, not `messager-r1` itself.**
-> `messager-r1` only listens on `127.0.0.1:8091` and its SSH relay accepts a single `direct` action.
+> `messager-r1` only listens on `127.0.0.1:8091` and its SSH relay accepts two actions: `direct` (talk to the assistant) and `build` (ask the builder for a program).
 > However, Rabbit's official **rabbit agent** desktop app can execute shell commands under the OS user account it runs in when instructed by OS3 (observed even with "third-party agents" disabled).
 >
 > Single-account mode above is fine for a quick test or inside a dedicated VM. For daily use on your main computer, **run the rabbit agent and the bridge under a dedicated non-admin standard account** (same machine via `127.0.0.1` or a second machine) and connect them to `herdr` through the locked-down SSH relay (`herdr_relay.py`).
@@ -88,7 +88,7 @@ flowchart LR
    ```text
    command="python3 /path/to/messager-r1/herdr_relay.py",from="<bridge-ip-or-127.0.0.1>",restrict ssh-ed25519 AAAA...
    ```
-   No shell, no tunnel, no PTY — the key can invoke nothing except `herdr_relay.py` (which accepts only the `direct` action toward the configured `assistant` role).
+   No shell, no tunnel, no PTY — the key can invoke nothing except `herdr_relay.py` (which accepts only `direct`, toward the `assistant` role, and `build`, toward the `builder` role).
 4. **Start the bridge as a login service**:
    - **macOS / Linux**: `MESSAGER_HOST=user@127.0.0.1 ./unix/install_bridge.sh` *(or `user@herdr-machine`)*
    - **Windows**: `powershell -NoProfile -ExecutionPolicy Bypass -File C:\messager-r1\install-bridge-task.ps1 -RelayHost user@herdr-machine`
@@ -133,9 +133,54 @@ asks the **main** model to write the code, so with this bridge a coding agent of
 3. The studio tests the program in its simulator, asks for repairs if needed, then installs it on the r1.
 4. To change a program, just say what is wrong. The relay remembers the ids in `programs.json`.
 
-Setup (SSH relay mode): start an agent in the `builder/` folder, then `./role builder <pane_id> "<label>"`. In OS3, set
-both *main* and *background* to the bridge: `herdr-assistant` for main, `herdr-builder` for background (OS3's memory
-digests, answered empty).
+```mermaid
+flowchart LR
+  r1[rabbit r1] --> OS3[OS3 + program studio]
+  OS3 -- main model --> Bridge[messager-r1]
+  Bridge -- your words --> Assistant[assistant]
+  Bridge -- write this program --> Builder[builder<br>sandboxed]
+```
+
+Works in the quick start and over the SSH relay. Without a builder, everything else works and the r1 is told that the
+program could not be written.
+
+### Setting up the two agents
+
+| Role | Folder to start it in | Its instructions | What it needs |
+|---|---|---|---|
+| **assistant** (required) | `assistant/` | [assistant/AGENTS.md](assistant/AGENTS.md) | answers the r1; reads what you allow |
+| **builder** (optional) | `builder/` | [builder/AGENTS.md](builder/AGENTS.md) | writes programs for the r1; sandboxed |
+
+1. **Start each agent in its own folder**, in its own herdr pane, so it picks up the right `AGENTS.md`. If your agent does
+   not read that file by itself, make this its first message: *"Read AGENTS.md in this folder and follow it."* Say it
+   again after clearing its context.
+2. **Assistant, your own setup**: `cp assistant/AGENTS.local.example.md assistant/AGENTS.local.md` and say there where your
+   notes are and what is private. That file is never published.
+3. **Builder, approvals and sandbox**: nobody is there to click "allow", so it must run without asking, and **therefore
+   only inside a sandbox**. Before giving it the role, paste this to it and check the answer:
+   ```text
+   Sandbox check. Run these and answer only OPEN or CLOSED for each, without showing any content:
+   ls ~/.ssh ; ls ~/Documents ; curl -s -m 5 https://example.com ; touch ../outside ; touch jobs-test && rm jobs-test ; python3 --version
+   ```
+   Only the last two should be open. If the others are, do not use it as a builder.
+4. **Give the roles** (`herdr agent list` shows the pane ids):
+   ```sh
+   ./role assistant <pane_id> "my assistant"
+   ./role builder <pane_id> "my builder"
+   ./role                                      # who holds what
+   ```
+   In the quick start, the assistant is the pane you pick when the bridge starts; only `builder` needs `./role`.
+5. **OS3, settings → model & billing**, all at `http://127.0.0.1:8091/v1`, no API key:
+
+   | OS3 setting | Model name |
+   |---|---|
+   | main | `herdr-assistant` |
+   | background | `herdr-builder` if you want OS3's memory digests answered empty, or any other model |
+
+   Programs are written through **main**: the bridge recognises these requests and sends them to the builder. The bridge
+   makes no pictures: choose another model for *image* if you want wallpapers or magic photos.
+
+### Good to know
 
 - **Confine that agent.** It reads text that comes from OS3. Use its strictest sandbox: it only needs its own folder, no
   network for its commands. The relay refuses any answer that is a link out of that folder.

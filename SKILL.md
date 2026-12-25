@@ -19,7 +19,8 @@ or installing login services.
 Explain this clearly before doing anything:
 
 - **The security warning applies to Rabbit's official `rabbit agent` app — not to `messager-r1` itself.**
-  - `messager-r1` only listens on `127.0.0.1:8091` and its SSH relay accepts a single `direct` action.
+  - `messager-r1` only listens on `127.0.0.1:8091` and its SSH relay accepts two actions: `direct`
+    (talk to the assistant) and `build` (ask the builder for a program).
   - Rabbit's official **rabbit agent** desktop app can execute shell commands and read files under
     whichever OS user account it runs in when instructed by OS3 (observed even when "third-party
     agents" is turned off in OS3).
@@ -95,8 +96,9 @@ pairing token.
    cp roles.example.json roles.json
    ```
    - Edit `config.json` with the user's display name (`user`) and fallback language (`en` or `fr`).
-   - Open the dedicated assistant pane in `assistant/` (optionally put private paths/rules in
-     `assistant/AGENTS.local.md`, which is gitignored).
+   - Open the dedicated assistant pane in `assistant/`, and check it has read `assistant/AGENTS.md` (if it does not load that
+     file by itself, prompt it to). For private paths and rules: copy `assistant/AGENTS.local.example.md` to
+     `assistant/AGENTS.local.md` (gitignored) and fill it in with the user.
    - Bind the pane to the `assistant` role:
      ```sh
      ./role assistant <pane_id> "<label>"
@@ -138,7 +140,7 @@ Guide the user to configure OS3 (on https://os3.rabbit.tech or in the OS3 app):
    automatically without touching the `herdr` agent.
 3. **Verify**:
    - Check the bridge HTTP endpoint locally if troubleshooting:
-     `curl -s http://127.0.0.1:8091/v1/models` (must return `herdr-assistant`).
+     `curl -s http://127.0.0.1:8091/v1/models` (must list `herdr-assistant` and `herdr-builder`).
    - Ask a short question on the **rabbit r1** (e.g. *"What time is it?"* or *"Which agents are running?"*).
    - Watch `tail -F journal.log` on the `herdr` machine to confirm the round-trip.
 4. **r1 device tools** (timer, alarm, volume, music...): nothing to install, the allowlist ships in
@@ -148,10 +150,15 @@ Guide the user to configure OS3 (on https://os3.rabbit.tech or in the OS3 app):
    The journal shows `r1 tool asked: manage_timer`, the bridge log `returned a call to manage_timer`.
    Explain to the user what is allowed and refused (README, section "r1 device tools").
 
-5. **Programs for the r1** (optional; SSH relay mode, Python bridge): tell the user what it implies first (README,
+5. **Programs for the r1** (optional; Python bridge, quick start or SSH relay): tell the user what it implies first (README,
    section "Programs for the r1"): a second agent, confined, started by a program, on their own plan. If they agree,
-   start that agent in `builder/` with its strictest sandbox, check it cannot read the user's files, then
-   `./role builder <pane_id> "<label>"`. In OS3, set the *background* model to `herdr-builder` (same URL). Try:
+   follow README, section "Setting up the two agents":
+   - start it in `builder/`, in its own herdr pane, with its strictest sandbox **and** no approval prompts (nobody is there
+     to answer them; never one without the other);
+   - make sure it has read `builder/AGENTS.md` (if it does not load that file by itself, prompt it to);
+   - run the sandbox check from the README and show the user the result. Stop if the user's files or the network are open;
+   - `./role builder <pane_id> "<label>"`.
+   In OS3, *main* stays `herdr-assistant` (programs go through it); *background* may be `herdr-builder` (same URL). Try:
    *"Make me a program for the r1: a counter, the button adds one."* The journal shows `BUILD to`, then `Published`.
 
 ## Troubleshooting notes

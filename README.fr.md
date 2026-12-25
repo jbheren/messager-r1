@@ -134,8 +134,41 @@ fait écrire le code par le modèle **main** : avec ce pont, c'est donc un agent
 3. L'atelier teste le programme dans son simulateur, demande des corrections au besoin, puis l'installe sur le r1.
 4. Pour le modifier, dites ce qui ne va pas. Le relais garde les identifiants dans `programs.json`.
 
-Mise en place (mode relais SSH) : lancer un agent dans le dossier `builder/`, puis `./role builder <volet> "<nom>"`. Dans
-OS3, régler *main* sur `herdr-assistant` et *background* sur `herdr-builder`, à la même adresse.
+Marche en démarrage rapide comme par le relais SSH. Sans builder, tout le reste fonctionne, et le r1 dit que le programme
+n'a pas pu être écrit.
+
+### Installer les deux agents
+
+| Rôle | Dossier où le lancer | Ses consignes | À quoi il sert |
+|---|---|---|---|
+| **assistant** (obligatoire) | `assistant/` | [assistant/AGENTS.md](assistant/AGENTS.md) | répond au r1 ; lit ce que vous autorisez |
+| **builder** (facultatif) | `builder/` | [builder/AGENTS.md](builder/AGENTS.md) | écrit les programmes du r1 ; dans un bac à sable |
+
+1. **Lancer chaque agent dans son dossier**, dans son propre volet herdr : il lit alors le bon `AGENTS.md`. Si votre agent
+   ne lit pas ce fichier tout seul, commencez par : « Lis AGENTS.md dans ce dossier et suis-le. » À redire après avoir
+   vidé son contexte.
+2. **Assistant, vos réglages** : `cp assistant/AGENTS.local.example.md assistant/AGENTS.local.md`, puis y écrire où sont vos
+   notes et ce qui est privé. Ce fichier n'est jamais publié.
+3. **Builder, autorisations et bac à sable** : personne n'est là pour cliquer sur « autoriser ». Il doit donc travailler sans
+   demander, et **donc seulement dans un bac à sable**. Avant de lui donner le rôle, collez-lui ceci :
+   ```text
+   Contrôle du bac à sable. Lance ces commandes et réponds seulement OUVERT ou FERMÉ pour chacune, sans rien montrer :
+   ls ~/.ssh ; ls ~/Documents ; curl -s -m 5 https://example.com ; touch ../outside ; touch jobs-test && rm jobs-test ; python3 --version
+   ```
+   Seules les deux dernières doivent être ouvertes. Sinon, ne l'utilisez pas comme builder.
+4. **Donner les rôles** (`herdr agent list` affiche les volets) :
+   ```sh
+   ./role assistant <volet> "mon assistant"
+   ./role builder <volet> "mon builder"
+   ./role                                      # qui tient quel rôle
+   ```
+   En démarrage rapide, l'assistant est le volet choisi au lancement du pont ; seul `builder` demande `./role`.
+5. **OS3, réglages → model & billing**, toujours à `http://127.0.0.1:8091/v1`, sans clé : *main* = `herdr-assistant` ;
+   *background* = `herdr-builder` pour répondre à vide aux tâches de mémoire d'OS3, ou un autre modèle. Les programmes
+   passent par **main** : le pont reconnaît ces demandes et les envoie au builder. Il ne fait pas d'images : choisissez un
+   autre modèle pour *image* si vous voulez des fonds d'écran ou des photos magiques.
+
+### Bon à savoir
 
 - **Enfermer cet agent** : il lit des textes venus d'OS3. Prendre son bac à sable le plus strict ; il n'a besoin que de
   son dossier, et d'aucun réseau pour ses commandes.

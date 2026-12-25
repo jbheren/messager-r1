@@ -3,6 +3,7 @@
 # Usage:  ./role                                     list the roles
 #         ./role planner w7:p3 "Gemini (notes)"      give the role to that pane
 cd "$(dirname "$0")"
+[ -e roles.json ] || echo "{}" > roles.json
 if [ -z "${1:-}" ]; then
   python3 -c "import json;[print(f'{k:10} {v.get(\"pane\",v.get(\"volet\")):7} {v.get(\"who\",v.get(\"qui\",\"\"))}') for k,v in json.load(open('roles.json')).items()]"
   exit

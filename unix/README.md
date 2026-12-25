@@ -24,7 +24,7 @@ sudo ./unix/setup_linux_account.sh
 It creates the non-admin account `rabbit-r1`, puts a root-owned copy of the bridge in `/opt/messager-r1`,
 adds an SSH key limited to the relay (`from="127.0.0.1"`; your `authorized_keys` is backed up first), starts the
 bridge as a service that runs without an open session, and checks it. The final
-`unknown action; allowed: direct` is the expected answer. Run it again after updating the repository.
+`unknown action; allowed: direct, build` is the expected answer. Run it again after updating the repository.
 
 Then install the rabbit agent **as `rabbit-r1`**:
 
