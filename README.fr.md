@@ -6,7 +6,34 @@ Zéro dépendance. Aucun modèle local embarqué : choisissez Claude Code, Grok,
 
 *English version: [README.md](README.md).*
 
-![Démo split-screen messager-r1](docs/demo.gif)
+## Ce qu'on peut faire avec
+
+**Parler à ses agents.** On appuie sur le bouton, on demande où ils en sont, ou on leur montre une photo. La réponse
+revient sur le r1.
+
+![Parler à un agent depuis le r1](docs/demo.gif)
+
+**Demander une appli, et la faire écrire par son propre agent.** *r1 rebirth* (décembre 2026) permet de créer des programmes
+pour le r1 rien qu'en les décrivant, et OS3 laisse choisir le modèle qui s'en charge. Ici, c'est un agent de votre terminal :
+
+![Le trajet d'une demande, de la voix au jeu](docs/programs.gif)
+
+Suivez le point lumineux :
+
+1. Vous demandez au r1 : « Fais-moi un casse-briques. » Il envoie votre voix à OS3.
+2. OS3 interroge son modèle, messager-r1, qui passe vos mots à l'**assistant**, un agent dans herdr.
+3. L'assistant demande un programme. La réponse repasse par le pont et ouvre l'atelier de rabbit.
+4. L'atelier a besoin du code et interroge à nouveau son modèle : second passage par le pont, vers le **builder**, un agent
+   dans un bac à sable.
+5. Le code revient. L'atelier de rabbit le teste sur un r1 simulé, puis l'installe sur le vôtre.
+6. Vous jouez, puis vous râlez : « Gros pixels, comme dans les années 80. » La même boucle repart, et votre record est
+   toujours là.
+
+Le casse-briques de la vidéo a été écrit en 6 minutes, et chaque modification en 3 à 4 minutes.
+
+> **Vous voulez juste des applis sur votre r1 ?** Le modèle hébergé par rabbit le fait directement, sans ordinateur.
+> messager-r1 s'adresse à ceux qui aiment brancher leurs propres agents. Merci à l'équipe de rabbit de laisser cette porte
+> ouverte.
 
 ---
 
@@ -125,8 +152,7 @@ sous Windows, `powershell -NoProfile -ExecutionPolicy Bypass -File windows\test-
 
 ## Des programmes pour le r1, écrits par votre propre agent
 
-Depuis *r1 rebirth*, on peut demander un programme au r1 (« fais-moi un compteur ») et OS3 l'installe. L'atelier d'OS3
-fait écrire le code par le modèle **main** : avec ce pont, c'est donc un agent de votre choix qui s'en charge.
+Le trajet est montré [en haut de cette page](#ce-quon-peut-faire-avec). En détail :
 
 1. L'assistant appelle `make_capability` ; OS3 lance une tâche, et le pont transmet vos mots à l'atelier.
 2. L'atelier envoie ses règles et le SDK du r1. Le relais les range dans `builder/jobs/` et prévient l'agent herdr qui

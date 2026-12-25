@@ -6,7 +6,32 @@ Zero dependencies. No local LLM bundled: pick Claude Code, Grok, Gemini, OpenCod
 
 *Version française : [README.fr.md](README.fr.md).*
 
-![messager-r1 split-screen demo](docs/demo.gif)
+## What you can do with it
+
+**Talk to your agents.** Press the button, ask what they are working on, or show them a photo. The answer comes back to
+the r1.
+
+![Talking to an agent from the r1](docs/demo.gif)
+
+**Ask for an app, and let your own agent write it.** *r1 rebirth* (December 2026) lets you create programs for the r1 just
+by describing them, and OS3 lets you choose the model behind it. Here, that model is an agent in your terminal:
+
+![Following a request, from the voice to the game](docs/programs.gif)
+
+Follow the dot:
+
+1. You ask the r1: *"Make me a brick breaker."* It sends your voice to OS3.
+2. OS3 asks its model, messager-r1, which hands your words to the **assistant**, an agent in herdr.
+3. The assistant asks for a program. That goes back through the bridge and opens rabbit's program studio.
+4. The studio needs code, so it asks its model again: a second trip through the bridge, to the **builder**, an agent in a
+   sandbox.
+5. The code comes back. rabbit's studio tests it on a simulated r1, then installs it on yours.
+6. You play, then complain: *"Big pixels, like in the 80s."* The same loop runs again, and your high score is still there.
+
+The brick breaker in the video took 6 minutes to write, and each change 3 to 4 minutes.
+
+> **Just want apps on your r1?** rabbit's hosted model does it out of the box, with no computer. messager-r1 is for people
+> who like to plug their own agents in. Thanks to the rabbit team for leaving that door open.
 
 ---
 
@@ -124,8 +149,7 @@ on Windows, `powershell -NoProfile -ExecutionPolicy Bypass -File windows\test-r1
 
 ## Programs for the r1, written by your own agent
 
-Since *r1 rebirth*, you can ask the r1 for a program ("make me a counter") and OS3 installs it. OS3's program studio
-asks the **main** model to write the code, so with this bridge a coding agent of your choice does it:
+The trip is shown [at the top of this page](#what-you-can-do-with-it). Under the hood:
 
 1. The assistant calls `make_capability`; OS3 starts a worker, and the bridge passes your words to the studio.
 2. The studio sends its rules and the device SDK to the bridge. The relay writes them in `builder/jobs/` and prompts the
