@@ -23,6 +23,7 @@ back to the agent for tools that read something.
 """
 import argparse
 import base64
+import hashlib
 from collections import deque
 import json
 import os
@@ -44,6 +45,8 @@ PHOTO_MAX = 8 * 1024 * 1024
 MODEL = "herdr-assistant"
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "messager-r1"
 LOG = STATE / "r1-bridge.log"
+OS3_TOOLS = STATE / "os3-tools.json"  # definitions of the tools OS3 offers in a conversation
+SHAPES = STATE / "os3-shapes.json"   # what OS3 sends: names, sizes and fingerprints, never the text itself
 # Path of an attached photo quoted by OS3 in the text (the rabbit agent's "attachments" folder)
 PHOTO_PATH = re.compile(r"(/[^\s\"'<>|*?]*?/attachments/[^\s\"'<>|*?/]+\.(?:jpe?g|png))", re.I)
 
@@ -385,7 +388,9 @@ def call_relay(payload):
 
 def is_memory_job(sentence):
     """OS3's own memory upkeep, sent to the main model about once an hour: not the user speaking."""
-    return sentence.lstrip().startswith("[Observation Time]") and "[Recent Extracted Facts]" in sentence
+    s = sentence.lstrip()
+    return ((s.startswith("[Observation Time]") and "[Recent Extracted Facts]" in s)
+            or (s.startswith("[Skills you already stored]") and "[Your notes as they stand]" in s))
 
 
 def text_of(content):
@@ -424,6 +429,70 @@ def find_photo(content, text):
             return None
         return {"b64": base64.b64encode(path.read_bytes()).decode(), "size": size, "source": "attachment"}
     return None
+
+
+def shape_of(body, kind, agent=""):
+    """Outline of an OS3 request, to notice when OS3 changes. No sentence, no memory, no prompt text."""
+    msgs = body.get("messages") or []
+    tools = {}
+    for t in body.get("tools") or []:
+        f = t.get("function") or t
+        tools[str(f.get("name"))] = hashlib.sha256(json.dumps(f, sort_keys=True).encode()).hexdigest()[:10]
+    system = [text_of(m.get("content")) for m in msgs if m.get("role") in ("system", "developer")]
+    return {
+        "kind": kind,
+        "client": agent,
+        "options": {k: (v if isinstance(v, (bool, int, float)) else type(v).__name__)
+                    for k, v in sorted(body.items()) if k not in ("messages", "tools")},
+        "roles": sorted({str(m.get("role")) for m in msgs}),
+        "parts": sorted({str(p.get("type")) for m in msgs if isinstance(m.get("content"), list)
+                         for p in m["content"] if isinstance(p, dict)}),
+        "tags": sorted({t for m in msgs if m.get("role") == "user"
+                        for t in re.findall(r"<([a-z][a-z0-9_-]{2,40})[ >]", text_of(m.get("content")))})[:40],
+        "system_chars": [len(t) for t in system],
+        "tools": tools,
+    }
+
+
+def shape_changes(old, new):
+    """Readable differences between two outlines of the same kind of request."""
+    out = []
+    a, b = old.get("tools", {}), new["tools"]
+    for label, names in (("tools added", b.keys() - a.keys()), ("tools removed", a.keys() - b.keys()),
+                         ("tools modified", {n for n in a.keys() & b.keys() if a[n] != b[n]})):
+        if names:
+            out.append(f"{label}: {', '.join(sorted(names))}")
+    for k in ("client", "options", "roles", "parts", "tags"):
+        if old.get(k) != new[k]:
+            out.append(f"{k}: {json.dumps(old.get(k))} -> {json.dumps(new[k])}")
+    before, after = sum(old.get("system_chars", [])), sum(new["system_chars"])
+    if abs(after - before) > max(2000, before * 0.05):
+        out.append(f"system prompt: {before} -> {after} characters")
+    return out
+
+
+def record_shape(body, kind, agent=""):
+    """Keep the last outline of each kind of request and log what changed. Never breaks an answer."""
+    try:
+        new = shape_of(body, kind, agent)
+        with STATE_LOCK:
+            try:
+                d = json.loads(SHAPES.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                d = {"last": {}, "changes": []}
+            old = d["last"].get(kind)
+            diff = shape_changes(old, new) if old else ["first request of this kind"]
+            new["time"] = time.strftime("%Y-%m-%d %H:%M:%S")
+            d["last"][kind] = new
+            d["changes"] = (d["changes"] + [{"time": new["time"], "kind": kind, "what": x} for x in diff])[-200:]
+            STATE.mkdir(parents=True, exist_ok=True)
+            SHAPES.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+            if kind == "conversation" and new["tools"] and (new["tools"] != (old or {}).get("tools") or not OS3_TOOLS.exists()):
+                OS3_TOOLS.write_text(json.dumps(body["tools"], ensure_ascii=False, indent=1), encoding="utf-8")
+        for x in diff:
+            log(f"OS3 change ({kind}): {x[:600]}")
+    except Exception as e:  # noqa: BLE001 - watching must never cost the user an answer
+        log(f"outline not recorded: {e}")
 
 
 def ui_state():
@@ -484,6 +553,16 @@ class Bridge(BaseHTTPRequestHandler):
                 return
             if self.path == "/favicon.svg":
                 self.send(200, "image/svg+xml", FAVICON_SVG)
+                return
+            if self.path == "/ui/os3":
+                with STATE_LOCK:
+                    known = SHAPES.read_text(encoding="utf-8") if SHAPES.exists() else '{"last": {}, "changes": []}'
+                self.send(200, "application/json", known)
+                return
+            if self.path == "/ui/os3/tools":
+                with STATE_LOCK:
+                    known = OS3_TOOLS.read_text(encoding="utf-8") if OS3_TOOLS.exists() else "[]"
+                self.send(200, "application/json", known)
                 return
             if self.path == "/ui/state":
                 self.send(200, "application/json", json.dumps(ui_state(), ensure_ascii=False))
@@ -632,6 +711,8 @@ class Bridge(BaseHTTPRequestHandler):
                 payload["image_b64"] = photo["b64"]
                 log(f"photo: {photo['size'] // 1024} KB, from {photo['source']}")
             reply, call = self.from_relay(call_relay(payload), msgs, offered, rid, lang)
+        kind = ("memory job" if memory_job else "tool result" if is_result else "ping check" if ping_tool and "ping" in sentence.lower()
+                else "background job" if sentence.lstrip().startswith("[") else "conversation")
         finish = "tool_calls" if call else "stop"
         if stream:
             delta = ({"role": "assistant", "tool_calls": [dict(index=0, **call)]} if call
@@ -650,6 +731,7 @@ class Bridge(BaseHTTPRequestHandler):
                 "choices": [{"index": 0, "message": message, "finish_reason": finish}],
                 "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}}, ensure_ascii=False))
         elapsed = time.time() - t0
+        record_shape(body, kind, self.headers.get("User-Agent") or "")  # after the answer: no added delay
         what = f"call to {call['function']['name']}" if call else f"{len(reply)} characters"
         log(f"answer: {what} in {elapsed:.1f} s")
         if call and call["function"]["name"] in r1_tools.ALLOWED:

@@ -261,6 +261,28 @@ class Bridge(unittest.TestCase):
         finally:
             self.b.call_relay = real
 
+    def test_skills_job_not_relayed(self):
+        job = "[Skills you already stored]\n- a-skill: Something.\n\n[Your notes as they stand]\n- A note. "
+        seen, real = [], self.b.call_relay
+        self.b.call_relay = lambda payload: seen.append(payload) or real(payload)
+        try:
+            self.assertFalse(self.post(self.convo(job))["content"])
+            self.assertEqual(seen, [])
+            self.post(self.convo("Which [Skills you already stored] do you have?"))
+            self.assertEqual(len(seen), 1)
+        finally:
+            self.b.call_relay = real
+
+    def test_split_volume_tool(self):
+        offered = [{"type": "function", "function": {"name": "manage_volume", "parameters": {
+            "type": "object", "properties": {"level": {"type": "number"}}, "required": ["level"],
+            "additionalProperties": False}}}]
+        self.assertIsNone(r1_tools.check_call("manage_volume", {"level": 0.5}, offered))
+        self.assertIsNotNone(r1_tools.check_call("manage_volume", {"volume": 0.5}, offered))
+        self.assertIsNotNone(r1_tools.check_call("manage_volume", {"level": "x"}, offered))
+        for name in ("make_capability", "install_app", "shell", "device_notices"):
+            self.assertIsNotNone(r1_tools.check_call(name, {}, [{"function": {"name": name}}]))
+
     def test_forbidden_tool_refused(self):
         r = self.post(self.convo(self.relay_says({"reponse": "OK.", "fini": True,
                                                   "tool_call": {"name": "shell", "arguments": {"command": "whoami"}}})))

@@ -108,7 +108,11 @@ l'assistant (pour un outil de lecture comme la position, le résultat repart à 
 
 | Autorisés | Refusés (par le relais *et* par le pont) |
 |---|---|
-| `manage_timer`, `manage_alarm`, `manage_reminder`, `play_music`, `control_music`, `open_photos`, `start_meeting_assistant`, `save_note_in_journal`, `get_current_location`, `change_device_settings` (volume, luminosité 0,0–1,0, bluetooth, fuseau horaire) | tout le reste de ce qu'offre OS3 : `shell`, `file_read`, `find`, `grep`, `ls`, `web_agent`, `call_found_tool`, `create_task`… ; `open_device_menu` (écrans PIN et extinction) ; dans `change_device_settings` : `wifi`, `cellular`, `roaming`, `terminal_mode` |
+| `manage_timer`, `manage_alarm`, `manage_reminder`, `manage_volume`, `manage_brightness` ; sur un r1 pas encore passé à *r1 rebirth* : `play_music`, `control_music`, `open_photos`, `start_meeting_assistant`, `save_note_in_journal`, `get_current_location`, `change_device_settings` (volume, luminosité 0,0–1,0, bluetooth, fuseau horaire) | tout le reste de ce qu'offre OS3 : `shell`, `file_read`, `find`, `grep`, `ls`, `web_agent`, `call_found_tool`, `create_task`… ; `open_device_menu` (écrans PIN et extinction) ; dans `change_device_settings` : `wifi`, `cellular`, `roaming`, `terminal_mode` |
+
+**r1 rebirth (24 décembre 2026).** La mise à jour a renommé ou retiré 7 des 10 outils autorisés par ce pont. Le volume et
+la luminosité passent par `manage_volume` et `manage_brightness` (en pourcentage entier). Musique, carte photos, journal,
+position, Bluetooth et fuseau horaire ne sont plus proposés au modèle principal sous un nom que le pont autorise.
 
 Chaque appel est vérifié trois fois : le relais ne rend que les appels de la liste blanche ; le pont la
 revérifie, **et** vérifie qu'OS3 a bien proposé cet outil dans la requête en cours et que les arguments
@@ -118,6 +122,13 @@ tenue à l'identique, dans `windows/r1-bridge.ps1`).
 
 Tests : `python3 -m unittest discover -s tests -v` (liste blanche, relais, pont Python en simulation) ;
 sous Windows, `powershell -NoProfile -ExecutionPolicy Bypass -File windows\test-r1-bridge.ps1`.
+
+### Voir quand OS3 change
+
+Le pont garde la forme de ce qu'envoie OS3 (noms et empreintes des outils, tailles, balises, options ; jamais vos phrases
+ni le texte des consignes) et note ce qui change : `http://127.0.0.1:8091/ui/os3`. Les définitions des outils proposés
+sont sur `http://127.0.0.1:8091/ui/os3/tools` ; elles peuvent nommer les programmes installés sur votre r1. Tout reste
+sur votre machine, et `--no-ui` coupe ces pages. Pont Python seulement.
 
 ## Fichiers
 
@@ -145,7 +156,7 @@ sous Windows, `powershell -NoProfile -ExecutionPolicy Bypass -File windows\test-
 ## Feuille de route
 
 1. **Plugin natif `herdr` (`herdr-plugin.toml`)** : ajouter le manifeste et le topic `herdr-plugin` pour permettre `herdr plugin install jbheren/messager-r1` (démarrage auto, raccourci pour basculer le volet cible, volet de logs en direct).
-2. **Veille `r1 rebirth` & `os3-user-api`** : réévaluer les notifications proactives et les évolutions d'OS3 à leur sortie.
+2. **Exploiter `r1 rebirth`** : cartes affichées sur le r1 (`show_on_device`), programmes créés à la demande (`make_capability`), et tout moyen de prévenir quand un agent a fini.
 3. **Réévaluer les outils r1 écartés** : décider plus tard du sort de `terminal_mode` et d'`open_device_menu` (exclus de la liste blanche pour l'instant).
 
 ## Licence

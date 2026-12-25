@@ -27,6 +27,9 @@ READ_TOOLS = {"get_current_location"}
 ALLOWED = {
     "change_device_settings": {"deny_args": ("wifi", "cellular", "roaming", "terminal_mode"),
                                "fractions": ("volume", "brightness")},
+    # "r1 rebirth" (24/12/2026) split the volume and brightness out of change_device_settings
+    "manage_volume": {},
+    "manage_brightness": {},
     "manage_alarm": {},
     "manage_timer": {},
     "manage_reminder": {},

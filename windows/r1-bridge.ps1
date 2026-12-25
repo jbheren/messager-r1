@@ -35,7 +35,7 @@ function Write-Log([string]$t) {
 if (-not $RelayHost -and -not $DryRun) { Write-Log 'MESSAGER_HOST (or -RelayHost) is missing: user@machine running herdr_relay.py'; exit 1 }
 
 # --- r1 device tools: keep in step with r1_tools.py ---------------------------------------------
-$R1Allowed = @('change_device_settings', 'manage_alarm', 'manage_timer', 'manage_reminder', 'play_music',
+$R1Allowed = @('change_device_settings', 'manage_volume', 'manage_brightness', 'manage_alarm', 'manage_timer', 'manage_reminder', 'play_music',
     'control_music', 'open_photos', 'start_meeting_assistant', 'get_current_location', 'save_note_in_journal')
 # Offered by OS3 but kept out on purpose: open_device_menu (security / PIN and power-off screens).
 $R1ReadTools = @('get_current_location')

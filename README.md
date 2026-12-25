@@ -108,7 +108,11 @@ the location, the result goes back to the assistant, which answers).
 
 | Allowed | Refused (by the relay *and* the bridge) |
 |---|---|
-| `manage_timer`, `manage_alarm`, `manage_reminder`, `play_music`, `control_music`, `open_photos`, `start_meeting_assistant`, `save_note_in_journal`, `get_current_location`, `change_device_settings` (volume, brightness 0.0–1.0, bluetooth, timezone) | everything else OS3 offers: `shell`, `file_read`, `find`, `grep`, `ls`, `web_agent`, `call_found_tool`, `create_task`…; `open_device_menu` (PIN / power-off screens); in `change_device_settings`: `wifi`, `cellular`, `roaming`, `terminal_mode` |
+| `manage_timer`, `manage_alarm`, `manage_reminder`, `manage_volume`, `manage_brightness`; on an r1 not yet updated to *r1 rebirth*: `play_music`, `control_music`, `open_photos`, `start_meeting_assistant`, `save_note_in_journal`, `get_current_location`, `change_device_settings` (volume, brightness 0.0–1.0, bluetooth, timezone) | everything else OS3 offers: `shell`, `file_read`, `find`, `grep`, `ls`, `web_agent`, `call_found_tool`, `create_task`…; `open_device_menu` (PIN / power-off screens); in `change_device_settings`: `wifi`, `cellular`, `roaming`, `terminal_mode` |
+
+**r1 rebirth (24 December 2026).** The update renamed or dropped 7 of the 10 tools this bridge allowed. Volume and
+brightness are now `manage_volume` and `manage_brightness` (whole percent). Music, the photos card, journal notes,
+location, Bluetooth and time zone are no longer offered to the main model under a name the bridge allows.
 
 Each call is checked three times: the relay only hands back allowlisted calls; the bridge checks it again,
 **and** checks that OS3 offered that tool in the current request and that the arguments fit its schema
@@ -117,6 +121,13 @@ sentence. The list lives in [`r1_tools.py`](r1_tools.py) (and, in step, in `wind
 
 Tests: `python3 -m unittest discover -s tests -v` (allowlist, relay, Python bridge in dry run);
 on Windows, `powershell -NoProfile -ExecutionPolicy Bypass -File windows\test-r1-bridge.ps1`.
+
+### Noticing when OS3 changes
+
+The bridge keeps an outline of what OS3 sends (tool names and fingerprints, sizes, tags, options; never your sentences
+or the prompt text) and logs what changed: `http://127.0.0.1:8091/ui/os3`. The definitions of the tools OS3 currently
+offers are at `http://127.0.0.1:8091/ui/os3/tools`; they can name programs installed on your r1. Both stay on
+your machine and are off with `--no-ui`. Python bridge only.
 
 ## Files
 
@@ -136,15 +147,15 @@ on Windows, `powershell -NoProfile -ExecutionPolicy Bypass -File windows\test-r1
 ## Known limits & status
 
 - **30 s voice window**: the r1 times out around 60 s, so the bridge hands back around 30 s ("still working, ask again: so?") and your next short follow-up (`so?` / `alors ?`) fetches the finished answer without re-prompting.
-- **r1 device tools**: verified live on a real r1 (Windows bridge, and the timer on the Linux bridge) and covered by automated dry-run tests on both Python and PowerShell bridges.
-- **OS3 memory**: OS3 regularly asks the main model to extract facts from past conversations. The Python bridge answers these requests with an empty text instead of disturbing your agent, so OS3 does not learn new facts this way (the Windows bridge still forwards them).
+- **r1 device tools**: timer, alarm, volume and brightness verified live after *r1 rebirth* (Linux, 25 December 2026); the Windows bridge has the same new names, not tried since the update. Before it: verified live on a real r1 (Windows bridge, and the timer on the Linux bridge) and covered by automated dry-run tests on both Python and PowerShell bridges.
+- **OS3 memory**: OS3 regularly asks the main model to extract facts, or skills, from past conversations. The Python bridge answers these requests with an empty text instead of disturbing your agent, so OS3 does not learn anything new this way (the Windows bridge still forwards them).
 - **No push notifications**: OS3 offers no way to push an unsolicited message back to the r1.
 - **Platform status**: verified live with a real r1 on a single Linux machine (Arch-based Omarchy, rabbit agent 0.1.19, dedicated account; first runs: 9 to 25 s voice, ~26 s photo) and with the Windows bridge + Linux `herdr` relay (~11 s voice, ~26 s photo). macOS: unit tests pass, not yet tried with the rabbit agent.
 
 ## Roadmap
 
 1. **Native `herdr` plugin (`herdr-plugin.toml`)**: ship a manifest + `herdr-plugin` topic so users can run `herdr plugin install jbheren/messager-r1` with auto-start, a quick-switch action to bind the current pane to the r1, and a live log pane.
-2. **Watch `r1 rebirth` & `os3-user-api`**: revisit proactive notifications and OS3 changes once Rabbit ships them.
+2. **Use what `r1 rebirth` brings**: cards on the r1 screen (`show_on_device`), programs made on request (`make_capability`), and any way to tell the user an agent is done.
 3. **Review excluded r1 tools**: re-evaluate `terminal_mode` and `open_device_menu` (kept out of the allowlist for now).
 
 ## License
