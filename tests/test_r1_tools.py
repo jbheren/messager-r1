@@ -103,6 +103,16 @@ class Allowlist(unittest.TestCase):
         self.assertEqual(r1_tools.calls_since_user(msgs), 1)
 
 
+class Screen(unittest.TestCase):
+    def test_key_hints_never_reach_the_r1(self):
+        import herdr_relay as r
+        for hints in ("Tab/→:accept suggestion  │  Shift+Tab:mode  │  Ctrl+.:shortcuts", "Shift+Tab:mode  │  Ctrl+c:cancel",
+                      "Ctrl+l:add to chat  │  Ctrl+e:expand thinking  │  Space:prompt  │  Ctrl+.:shortcuts", "Esc:back"):
+            self.assertEqual(r.strip_tui(f"C'est transmis.\n{hints}"), "C'est transmis.", hints)
+        for said in ("Tab: c'est la touche à gauche.", "Enter: 14 h 30", "Le choix : Ctrl ou Alt ?"):
+            self.assertEqual(r.strip_tui(said), said)
+
+
 class Notify(unittest.TestCase):
     ASK = '<directive channel="r1" occurredAt="x">The user\'s gateway "n" sent context entry {}. Read the entry with read_context.</directive>'
 

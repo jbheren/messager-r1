@@ -108,12 +108,18 @@ def wait_for_reply(a, wait):
     return {"fini": done, "reponse": reply}
 
 
+# "Tab/→:accept suggestion  │  Shift+Tab:mode  │  Ctrl+.:shortcuts": the key hints at the bottom of an agent's screen
+KEY_HINTS = re.compile(r"(?:(?:Shift|Ctrl|Alt|Tab|Esc|Enter|Space)[^\s:│|]*:[a-z][\w ]*?\s*(?:[│|]\s*|$))+$")
+
+
 def strip_tui(text):
     """Keep an agent's final answer, without its interface chrome (tool steps, frames, shortcuts, times)."""
     kept = []
     for l in text.splitlines():
         l = re.sub(r"\s+\d{1,2}:\d{2}\s?(AM|PM)?\s*$", "", l).strip()
         if not l or l[0] in "│┃╭╰─❯▾" or l.startswith(("Worked for", "Shift+Tab", "Enter:send", "Weekly limit")):
+            continue
+        if KEY_HINTS.match(l):
             continue
         if re.match(r"^[^\w\s]?\s*(Run|Tasks?)\b.*\s\d+s$", l) or re.match(r"^Tasks? \d+$", l):  # agent task list
             continue
