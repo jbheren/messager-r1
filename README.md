@@ -108,7 +108,7 @@ the location, the result goes back to the assistant, which answers).
 
 | Allowed | Refused (by the relay *and* the bridge) |
 |---|---|
-| `manage_timer`, `manage_alarm`, `manage_reminder`, `manage_volume`, `manage_brightness`; on an r1 not yet updated to *r1 rebirth*: `play_music`, `control_music`, `open_photos`, `start_meeting_assistant`, `save_note_in_journal`, `get_current_location`, `change_device_settings` (volume, brightness 0.0–1.0, bluetooth, timezone) | everything else OS3 offers: `shell`, `file_read`, `find`, `grep`, `ls`, `web_agent`, `call_found_tool`, `create_task`…; `open_device_menu` (PIN / power-off screens); in `change_device_settings`: `wifi`, `cellular`, `roaming`, `terminal_mode` |
+| `manage_timer`, `manage_alarm`, `manage_reminder`, `manage_volume`, `manage_brightness`, `make_capability` (no pictures); on an r1 not yet updated to *r1 rebirth*: `play_music`, `control_music`, `open_photos`, `start_meeting_assistant`, `save_note_in_journal`, `get_current_location`, `change_device_settings` (volume, brightness 0.0–1.0, bluetooth, timezone) | everything else OS3 offers: `shell`, `file_read`, `find`, `grep`, `ls`, `web_agent`, `call_found_tool`, `create_task`…; `open_device_menu` (PIN / power-off screens); in `change_device_settings`: `wifi`, `cellular`, `roaming`, `terminal_mode` |
 
 **r1 rebirth (24 December 2026).** The update renamed or dropped 7 of the 10 tools this bridge allowed. Volume and
 brightness are now `manage_volume` and `manage_brightness` (whole percent). Music, the photos card, journal notes,
@@ -121,6 +121,31 @@ sentence. The list lives in [`r1_tools.py`](r1_tools.py) (and, in step, in `wind
 
 Tests: `python3 -m unittest discover -s tests -v` (allowlist, relay, Python bridge in dry run);
 on Windows, `powershell -NoProfile -ExecutionPolicy Bypass -File windows\test-r1-bridge.ps1`.
+
+## Programs for the r1, written by your own agent
+
+Since *r1 rebirth*, you can ask the r1 for a program ("make me a counter") and OS3 installs it. OS3's program studio
+asks the **main** model to write the code, so with this bridge a coding agent of your choice does it:
+
+1. The assistant calls `make_capability`; OS3 starts a worker, and the bridge passes your words to the studio.
+2. The studio sends its rules and the device SDK to the bridge. The relay writes them in `builder/jobs/` and prompts the
+   herdr agent holding the **builder** role, which writes the program following [builder/AGENTS.md](builder/AGENTS.md).
+3. The studio tests the program in its simulator, asks for repairs if needed, then installs it on the r1.
+4. To change a program, just say what is wrong. The relay remembers the ids in `programs.json`.
+
+Setup (SSH relay mode): start an agent in the `builder/` folder, then `./role builder <pane_id> "<label>"`. In OS3, set
+both *main* and *background* to the bridge: `herdr-assistant` for main, `herdr-builder` for background (OS3's memory
+digests, answered empty).
+
+- **Confine that agent.** It reads text that comes from OS3. Use its strictest sandbox: it only needs its own folder, no
+  network for its commands. The relay refuses any answer that is a link out of that folder.
+- **Check that your agent's plan allows this kind of use.** It is started by a program, not typed by you.
+- **5 minutes per answer**: OS3 drops a slower one, then asks once more. The relay lets the builder finish the same job,
+  and keeps a program that came too late for an hour: ask again in the same words.
+- **You are the reviewer.** The builder looks at the screens for real glitches only (overlaps, cut text); size, shape,
+  colours and sounds are yours to judge. `"review": false` in `config.json` turns even that off.
+- Status: verified live on one Linux machine on 25 December 2026 (a counter, then a brick breaker and three changes).
+  Not available in the PowerShell bridge.
 
 ### Noticing when OS3 changes
 
@@ -149,13 +174,13 @@ your machine and are off with `--no-ui`. Python bridge only.
 - **30 s voice window**: the r1 times out around 60 s, so the bridge hands back around 30 s ("still working, ask again: so?") and your next short follow-up (`so?` / `alors ?`) fetches the finished answer without re-prompting.
 - **r1 device tools**: timer, alarm, volume and brightness verified live after *r1 rebirth* (Linux, 25 December 2026); the Windows bridge has the same new names, not tried since the update. Before it: verified live on a real r1 (Windows bridge, and the timer on the Linux bridge) and covered by automated dry-run tests on both Python and PowerShell bridges.
 - **OS3 memory**: OS3 regularly asks the main model to extract facts, or skills, from past conversations. The Python bridge answers these requests with an empty text instead of disturbing your agent, so OS3 does not learn anything new this way (the Windows bridge still forwards them).
-- **No push notifications**: OS3 offers no way to push an unsolicited message back to the r1.
+- **No push notifications**: no way found yet to push an unsolicited message to the r1.
 - **Platform status**: verified live with a real r1 on a single Linux machine (Arch-based Omarchy, rabbit agent 0.1.19, dedicated account; first runs: 9 to 25 s voice, ~26 s photo) and with the Windows bridge + Linux `herdr` relay (~11 s voice, ~26 s photo). macOS: unit tests pass, not yet tried with the rabbit agent.
 
 ## Roadmap
 
 1. **Native `herdr` plugin (`herdr-plugin.toml`)**: ship a manifest + `herdr-plugin` topic so users can run `herdr plugin install jbheren/messager-r1` with auto-start, a quick-switch action to bind the current pane to the r1, and a live log pane.
-2. **Use what `r1 rebirth` brings**: cards on the r1 screen (`show_on_device`), programs made on request (`make_capability`), and any way to tell the user an agent is done.
+2. **Use what `r1 rebirth` brings**: cards on the r1 screen (`show_on_device`), larger programs built in stages, and any way to tell the user an agent is done.
 3. **Review excluded r1 tools**: re-evaluate `terminal_mode` and `open_device_menu` (kept out of the allowlist for now).
 
 ## License

@@ -22,6 +22,7 @@ def _load_config():
     return {
         "user": os.environ.get("MESSAGER_USER") or c.get("user") or "User",
         "lang": os.environ.get("MESSAGER_LANG") or c.get("lang") or "en",
+        "review": c.get("review") is not False,  # the builder looks for glitches on its screens; taste is the user's
     }
 
 

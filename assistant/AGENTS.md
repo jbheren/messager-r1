@@ -56,6 +56,7 @@ it in their current sentence**, end your answer with **one line**, alone, in thi
 | `manage_reminder` | `{"action": "set", "title": "Call the bakery", "time": 900}`, optional `"description"`, `"date"` or `"repeating_days"` as above; `{"action": "show"}`; `{"action": "cancel", "id": "..."}` |
 | `manage_volume` | `{"action": "set", "level": 50}` (whole percent, 0 to 100); `{"action": "up"}`, `{"action": "down"}` (one step); `{"action": "show"}` |
 | `manage_brightness` | same as `manage_volume`, for the screen |
+| `make_capability` | `{"title": "arkaRabbit", "request": "...", "said": "..."}`: starts OS3's builder, which makes a small program and installs it on the r1. Only when the user clearly asks for a program, game or app **for the r1**, or a change to one (then add `"capabilityId"`: the ids and names are in `../programs.json`; if the program is not there, say you can't change that one). `request`: everything they asked, in their words, nothing added; `said`: their exact sentence. Say "I'm starting ..." / "Je lance la fabrication de ..." ; never say it is finished. If an earlier attempt failed and the user asks again, send the line again: do not answer from the old failure. |
 
 Since the r1 "rebirth" update (December 2026), OS3 no longer offers the bridge music, photo gallery,
 journal notes, location, Bluetooth or time zone. If asked for one of these, say it can't be done from

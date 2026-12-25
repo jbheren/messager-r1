@@ -59,6 +59,17 @@ class Allowlist(unittest.TestCase):
     def test_no_marker(self):
         self.assertEqual(r1_tools.parse_marker("Bonjour."), ("Bonjour.", None, None))
 
+    def test_marker_wrapped_by_the_terminal(self):
+        text = ('Je lance la fabrication.\n     R1_TOOL {"name": "manage_reminder", "arguments": {"action": "set",\n'
+                '     "title": "Appeler la\n     boulangerie", "time": 900}}\n\nMerci.')
+        spoken, call, err = r1_tools.parse_marker(text)
+        self.assertIsNone(err)
+        self.assertEqual(call["arguments"]["title"], "Appeler la boulangerie")
+        self.assertEqual(spoken, "Je lance la fabrication.\n\nMerci.")
+        spoken, call, err = r1_tools.parse_marker('Bon.\nR1_TOOL {"name": "manage_timer",\n"oops\n\nFin.')
+        self.assertEqual((spoken, call), ("Bon.\n\nFin.", None))
+        self.assertIsNotNone(err)
+
     def test_refused_tools(self):
         for name in ("shell", "file_read", "web_agent", "call_found_tool", "create_task", "open_device_menu", "ping"):
             self.assertIsNotNone(r1_tools.check_call(name, {}), name)
@@ -90,6 +101,146 @@ class Allowlist(unittest.TestCase):
         no_id = msgs[:2] + [{"role": "tool", "content": "ok"}]
         self.assertEqual(r1_tools.call_of_result(no_id)[1], "manage_timer")
         self.assertEqual(r1_tools.calls_since_user(msgs), 1)
+
+
+class Build(unittest.TestCase):
+    """herdr_relay.build with a simulated builder agent, which writes (or not) package.json."""
+
+    def run_build(self, write, busy=False):
+        import tempfile
+        import herdr_relay as r
+        prompts = []
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(r, "BUILDER", d), mock.patch.object(r, "log", lambda line: None), \
+                mock.patch.object(r, "BUILDS", os.path.join(d, "builds.json")), \
+                mock.patch.object(r, "resolve_role", lambda n: {"pane": "w0:p0", "name": "b", "type": "x"} if n == "builder" else None), \
+                mock.patch.object(r, "status_of", lambda p: "working" if busy else "idle"), \
+                mock.patch.object(r.time, "sleep", lambda s: None):
+            os.makedirs(os.path.join(d, "jobs"))
+
+            def herdr(*a):
+                prompts.append(a[-1])
+                job = os.listdir(os.path.join(d, "jobs"))[0]
+                write(os.path.join(d, "jobs", job), len(prompts))
+            with mock.patch.object(r, "herdr", herdr):
+                out = r.build({"action": "build", "system": "S", "conversation": "C", "schema": {"required": ["mainJs"]}})
+        return out, prompts
+
+    @staticmethod
+    def put(folder, text):
+        with open(os.path.join(folder, "package.json"), "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def test_package_returned(self):
+        out, prompts = self.run_build(lambda d, n: self.put(d, '{"mainJs": "ok"}'))
+        self.assertEqual((out, len(prompts)), ({"package": {"mainJs": "ok"}}, 1))
+
+    def test_one_correction(self):
+        out, prompts = self.run_build(lambda d, n: self.put(d, '{"mainJs": "ok"}' if n == 2 else "{oops"))
+        self.assertEqual((out, len(prompts)), ({"package": {"mainJs": "ok"}}, 2))
+        out, prompts = self.run_build(lambda d, n: self.put(d, '{"other": 1}'))
+        self.assertIn("mainJs", out["erreur"])
+        self.assertEqual(len(prompts), 2)
+
+    def test_link_out_of_the_folder_refused(self):
+        def link(d, n):
+            if n == 1:
+                with open(os.path.join(d, "..", "..", "secret.json"), "w", encoding="utf-8") as f:
+                    f.write('{"mainJs": "secret"}')
+                os.symlink(os.path.join(d, "..", "..", "secret.json"), os.path.join(d, "package.json"))
+        self.assertIn("erreur", self.run_build(link)[0])
+
+        def hard(d, n):
+            if n == 1:
+                with open(os.path.join(d, "..", "..", "secret.json"), "w", encoding="utf-8") as f:
+                    f.write('{"mainJs": "secret"}')
+                os.link(os.path.join(d, "..", "..", "secret.json"), os.path.join(d, "package.json"))
+        self.assertIn("erreur", self.run_build(hard)[0])
+
+    def test_asked_again_after_five_minutes(self):
+        """OS3 drops the request after 5 minutes and asks again: same job, no second prompt, even if busy."""
+        import tempfile
+        import herdr_relay as r
+        ask = "# The studio\n\nRequest: Un casse-briques avec cinq niveaux.\n\nThe user's r1 speaks French."
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(r, "BUILDER", d), \
+                mock.patch.object(r, "BUILDS", os.path.join(d, "b.json")), mock.patch.object(r, "log", lambda line: None), \
+                mock.patch.object(r, "resolve_role", lambda n: {"pane": "p", "name": "b", "type": "x"}), \
+                mock.patch.object(r, "status_of", lambda p: states.pop(0) if states else "idle"), \
+                mock.patch.object(r.time, "sleep", lambda s: None), \
+                mock.patch.object(r, "herdr", lambda *a: prompts.append(a)):
+            os.makedirs(os.path.join(d, "jobs", "j1"))
+            with open(os.path.join(d, "jobs", "j1", "request.md"), "w", encoding="utf-8") as f:
+                f.write(ask)
+            self.put(os.path.join(d, "jobs", "j1"), '{"mainJs": "game"}')
+            r.note_build("j1", "running")
+            prompts, states = [], ["working", "working"]
+            job = {"action": "build", "system": "S", "schema": {"required": ["mainJs"]}}
+            again = ask + "\n\nYour last answer could not be used: the model did not answer within 5 minutes."
+            self.assertEqual(r.build(dict(job, conversation=again)), {"package": {"mainJs": "game"}})
+            self.assertEqual(prompts, [])
+            states = ["working"]  # delivered once: the same words later are a new request
+            self.assertIn("busy", r.build(dict(job, conversation=ask))["erreur"])
+            r.write_json(r.BUILDS, {"j1": {"t": r.time.time(), "state": "late"}})
+            self.assertIsNone(r.same_request("# The studio\n\nRequest: Un minuteur pour les pâtes.\n\nThe user's r1 speaks French."))
+            self.assertIsNone(r.same_request(ask + "\n\n# Your previous package\n\n{}"))
+
+    def test_program_remembered(self):
+        import tempfile
+        import herdr_relay as r
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(r, "PROGRAMS", os.path.join(d, "p.json")), \
+                mock.patch.object(r, "log", lambda line: None):
+            r.remember_program('Published cap_notareport1@1: "No"')
+            self.assertEqual(r.read_json(r.PROGRAMS), {})
+            r.remember_program('<worker-report>## Result\nPublished cap_c28fa82cd7a3@1: "Compteur" - x</worker-report>')
+            self.assertEqual(r.read_json(r.PROGRAMS), {"cap_c28fa82cd7a3": "Compteur"})
+
+    def test_review_can_be_turned_off(self):
+        import herdr_relay as r
+        d = {"action": "build", "kind": "review", "system": "S", "conversation": "C", "schema": {}}
+        with mock.patch.object(r, "log", lambda line: None), mock.patch.object(r, "resolve_role", lambda n: None):
+            with mock.patch.dict(r.CONFIG, {"review": False}):
+                self.assertIn("off", r.build(d)["erreur"])
+            with mock.patch.dict(r.CONFIG, {"review": True}):
+                self.assertIn("builder role", r.build(d)["erreur"])
+
+    def test_review_never_gives_advice(self):
+        import base64
+        import tempfile
+        import herdr_relay as r
+        prompts = []
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(r, "BUILDER", d), mock.patch.object(r, "log", lambda line: None), \
+                mock.patch.object(r, "BUILDS", os.path.join(d, "b.json")), mock.patch.object(r.time, "sleep", lambda s: None), \
+                mock.patch.object(r, "resolve_role", lambda n: {"pane": "p", "name": "b", "type": "x"}), \
+                mock.patch.object(r, "status_of", lambda p: "idle"), mock.patch.dict(r.CONFIG, {"review": True}):
+            os.makedirs(os.path.join(d, "jobs"))
+
+            def herdr(*a):
+                prompts.append(a[-1])
+                self.put(os.path.join(d, "jobs", os.listdir(os.path.join(d, "jobs"))[0]),
+                         '{"problems": ["Score touches lives."], "advice": ["Bigger ball."]}')
+            with mock.patch.object(r, "herdr", herdr):
+                out = r.build({"action": "build", "kind": "review", "system": "S", "conversation": "C",
+                               "images": [base64.b64encode(b"\x89PNG\r\n\x1a\nx").decode()], "schema": {"required": ["problems"]}})
+        self.assertEqual(out, {"package": {"problems": ["Score touches lives."], "advice": []}})
+        self.assertIn("ONLY real glitches", prompts[0])
+
+    def test_old_jobs_pruned(self):
+        import tempfile
+        import herdr_relay as r
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(r, "BUILDER", d):
+            for i in range(25):
+                os.makedirs(os.path.join(d, "jobs", f"20261225-1200{i:02d}-1", "ui"))
+            os.makedirs(os.path.join(d, "jobs", "00-mine"))
+            r.prune_jobs()
+            left = os.listdir(os.path.join(d, "jobs"))
+            self.assertIn("00-mine", left)
+            self.assertIn("20261225-120024-1", left)
+            self.assertNotIn("20261225-120000-1", left)
+
+    def test_busy_builder(self):
+        out, prompts = self.run_build(lambda d, n: None, busy=True)
+        self.assertIn("busy", out["erreur"])
+        self.assertEqual(prompts, [])
 
 
 class Relay(unittest.TestCase):
@@ -162,7 +313,7 @@ class Bridge(unittest.TestCase):
     def setUpClass(cls):
         import r1_bridge
         cls.b = r1_bridge
-        r1_bridge.OPTS = SimpleNamespace(dry_run=True, wait=5, port=0, no_ui=True, host=None, key="")
+        r1_bridge.OPTS = SimpleNamespace(dry_run=True, wait=5, port=0, no_ui=True, host=None, key="", keep_samples=True)
         r1_bridge.log = lambda text: None
         cls.server = ThreadingHTTPServer(("127.0.0.1", 0), r1_bridge.Bridge)
         cls.port = cls.server.server_address[1]
@@ -179,8 +330,11 @@ class Bridge(unittest.TestCase):
             raw = r.read().decode()
         if body.get("stream"):
             chunks = [json.loads(l[6:]) for l in raw.split("\n") if l.startswith("data: {")]
-            delta = chunks[0]["choices"][0]["delta"]
-            return {"content": delta.get("content"), "tool_calls": delta.get("tool_calls"),
+            chunks = [c for c in chunks if c["choices"]]  # the usage chunk has none
+            deltas = [c["choices"][0]["delta"] for c in chunks]
+            text = [d["content"] for d in deltas if d.get("content") is not None]
+            return {"content": "".join(text) if text else None,
+                    "tool_calls": next((d["tool_calls"] for d in deltas if d.get("tool_calls")), None),
                     "finish": chunks[-1]["choices"][0]["finish_reason"]}
         m = json.loads(raw)["choices"][0]
         return {"content": m["message"].get("content"), "tool_calls": m["message"].get("tool_calls"),
@@ -273,6 +427,129 @@ class Bridge(unittest.TestCase):
         finally:
             self.b.call_relay = real
 
+    def test_program_worker(self):
+        """The worker only ever calls the studio, with the user's words; the assistant is never asked."""
+        studio = [{"type": "function", "function": {"name": n, "parameters": {}}} for n in (self.b.STUDIO, "shell")]
+        body = dict(self.convo("<task>Make a capability for the user's device. The user said: Un compteur.</task>"), tools=studio)
+        seen, real = [], self.b.call_relay
+        self.b.call_relay = lambda payload: seen.append(payload) or real(payload)
+        try:
+            for extra in ([], [{"role": "user", "content": CTX}]):
+                tc = self.post(dict(body, messages=body["messages"] + extra))["tool_calls"]
+                self.assertEqual([c["function"]["name"] for c in tc], [self.b.STUDIO])
+                self.assertEqual(json.loads(tc[0]["function"]["arguments"]), {"action": "make", "request": "Un compteur."})
+            call = {k: tc[0][k] for k in ("id", "type", "function")}
+            body["messages"] += [{"role": "assistant", "content": None, "tool_calls": [call]},
+                                 {"role": "tool", "tool_call_id": call["id"], "content": "Published Compteur."}]
+            r = self.post(body)
+            self.assertEqual((r["content"], r["tool_calls"]), ("## Result\nPublished Compteur.", None))
+            change = dict(self.convo("<task>Change the user's capability cap_abc123def on their device. The user said: Plus gros. Pictures the user "
+                                     "sent with this request (pass them): [{\"path\": \"/home/x/a.png\"}]</task>"), tools=studio)
+            args = json.loads(self.post(change)["tool_calls"][0]["function"]["arguments"])
+            self.assertEqual(args, {"action": "revise", "capabilityId": "cap_abc123def", "change": "Plus gros.", "said": "Plus gros."})
+            old = [{"type": "function", "function": {"name": self.b.STUDIO, "parameters": {"properties": {"action": {"enum": ["new"]}}}}}]
+            r = self.post(dict(change, tools=old))
+            self.assertIsNone(r["tool_calls"])
+            self.assertIn("Not made", r["content"])
+            self.assertEqual(seen, [])
+        finally:
+            self.b.call_relay = real
+
+    def test_studio_gets_the_builders_package(self):
+        schema = {"type": "object", "required": ["mainJs", "cards", "cannotBuild", "canBuildInstead", "checksJson"],
+                  "properties": {"mainJs": {"type": "string"}, "cards": {"type": "array"}, "cannotBuild": {"type": "string"}}}
+        body = {"model": "herdr-assistant", "stream_options": {"include_usage": True},
+                "tools": [{"type": "function", "function": {"name": self.b.SUBMIT, "parameters": schema}}],
+                "messages": [{"role": "system", "content": "RULES"}, {"role": "user", "content": "A counter."},
+                             {"role": "assistant", "content": None, "tool_calls": [
+                                 {"id": "c", "type": "function", "function": {"name": self.b.SUBMIT, "arguments": "{\"old\": 1}"}}]},
+                             {"role": "tool", "tool_call_id": "c", "content": "Line 3 fails."}]}
+        package = {"mainJs": "x", "cards": [], "cannotBuild": "", "canBuildInstead": "", "checksJson": "[]"}
+        seen, real = [], self.b.call_relay
+        try:
+            for stream in (False, True):
+                self.b.call_relay = lambda payload, timeout=None: seen.append(payload) or {"package": package}
+                r = self.post(dict(body, stream=stream))
+                self.assertEqual(r["finish"], "tool_calls")
+                self.assertEqual(json.loads(r["tool_calls"][0]["function"]["arguments"]), package)
+            self.assertEqual((seen[0]["action"], seen[0]["system"], seen[0]["schema"]), ("build", "RULES", schema))
+            for part in ("A counter.", '{"old": 1}', "Line 3 fails."):
+                self.assertIn(part, seen[0]["conversation"])
+            self.b.call_relay = lambda payload, timeout=None: {"erreur": "busy"}
+            args = json.loads(self.post(dict(body, stream=True))["tool_calls"][0]["function"]["arguments"])
+            self.assertEqual(set(args), set(schema["required"]))
+            self.assertTrue(args["cannotBuild"])
+        finally:
+            self.b.call_relay = real
+
+    def test_samples_are_opt_in(self):
+        before = set(self.b.SAMPLES.glob("*.json"))
+        with mock.patch.object(self.b, "OPTS", SimpleNamespace(keep_samples=False)):
+            self.b.record_sample({"messages": [{"role": "user", "content": "private"}]})
+        self.assertEqual(set(self.b.SAMPLES.glob("*.json")), before)
+
+    def test_studio_review(self):
+        body = {"model": "herdr-assistant", "messages": [
+            {"role": "system", "content": self.b.REVIEW + " made for the rabbit r1."},
+            {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64,QUJD"}},
+                                         {"type": "text", "text": "Request: a counter."}]}]}
+        seen, real = [], self.b.call_relay
+        try:
+            for stream in (False, True):
+                self.b.call_relay = lambda p, timeout=None: seen.append(p) or {"package": {"problems": ["Twice."], "advice": []}}
+                r = self.post(dict(body, stream=stream))
+                self.assertEqual((json.loads(r["content"])["problems"], r["finish"]), (["Twice."], "stop"))
+            self.assertEqual((seen[0]["kind"], seen[0]["images"]), ("review", ["QUJD"]))
+            self.b.call_relay = lambda p, timeout=None: {"erreur": "busy"}
+            self.assertFalse(self.post(dict(body, stream=True))["content"])
+        finally:
+            self.b.call_relay = real
+
+    def test_internal_requests_not_relayed(self):
+        """A long system prompt and no r1 tool: OS3 talking to its model, not the user."""
+        seen, real = [], self.b.call_relay
+        self.b.call_relay = lambda payload: seen.append(payload) or real(payload)
+        try:
+            body = {"model": "herdr-assistant", "messages": [{"role": "system", "content": "SDK " * 500},
+                                                             {"role": "user", "content": "Write the program."}]}
+            self.assertFalse(self.post(body)["content"])
+            self.assertEqual(seen, [])
+            body["messages"][0]["content"] = "You are helpful."
+            self.post(body)
+            self.assertEqual(len(seen), 1)
+        finally:
+            self.b.call_relay = real
+
+    def test_background_model_not_relayed(self):
+        """The background model never reaches the assistant; worker requests are kept, digests are not."""
+        seen, real = [], self.b.call_relay
+        self.b.call_relay = lambda payload: seen.append(payload) or real(payload)
+        try:
+            body = self.convo("<task>Build a game.</task>")
+            body["tools"] = body.get("tools", []) + [{"type": "function", "function": {"name": self.b.STUDIO, "parameters": {}}}]
+            before = len(list(self.b.SAMPLES.glob("*.json")))
+            for extra in ([], [{"role": "user", "content": CTX}]):
+                r = self.post(dict(body, messages=body["messages"] + extra))
+            self.assertEqual(seen, [])
+            files = list(self.b.SAMPLES.glob("*.json"))
+            self.assertGreaterEqual(len(files), min(40, before + 2))
+            self.assertEqual({f.stat().st_mode & 0o077 for f in files}, {0})
+            digest = dict(self.convo("[Task Response] Something the user said."), model=self.b.BUILDER)
+            self.assertFalse(self.post(digest)["content"])
+            self.assertEqual(seen, [])
+            self.assertEqual(set(self.b.SAMPLES.glob("*.json")), set(files))  # personal digests are not kept
+        finally:
+            self.b.call_relay = real
+
+    def test_make_capability(self):
+        offered = [{"function": {"name": "make_capability", "parameters": {"type": "object", "properties": {
+            "request": {"type": "string"}, "title": {"type": "string"}, "pictures": {"type": "array"}},
+            "required": ["request", "title"], "additionalProperties": False}}}]
+        ok = {"request": "A brick game", "title": "arkaRabbit"}
+        self.assertIsNone(r1_tools.check_call("make_capability", ok, offered))
+        self.assertIsNotNone(r1_tools.check_call("make_capability", {"title": "x"}, offered))
+        self.assertIsNotNone(r1_tools.check_call("make_capability", dict(ok, pictures=[]), offered))
+
     def test_split_volume_tool(self):
         offered = [{"type": "function", "function": {"name": "manage_volume", "parameters": {
             "type": "object", "properties": {"level": {"type": "number"}}, "required": ["level"],
@@ -280,7 +557,7 @@ class Bridge(unittest.TestCase):
         self.assertIsNone(r1_tools.check_call("manage_volume", {"level": 0.5}, offered))
         self.assertIsNotNone(r1_tools.check_call("manage_volume", {"volume": 0.5}, offered))
         self.assertIsNotNone(r1_tools.check_call("manage_volume", {"level": "x"}, offered))
-        for name in ("make_capability", "install_app", "shell", "device_notices"):
+        for name in ("install_app", "shell", "device_notices"):
             self.assertIsNotNone(r1_tools.check_call(name, {}, [{"function": {"name": name}}]))
 
     def test_forbidden_tool_refused(self):

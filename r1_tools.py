@@ -39,11 +39,30 @@ ALLOWED = {
     "start_meeting_assistant": {},
     "get_current_location": {},
     "save_note_in_journal": {},
+    # Starts OS3's builder of small programs for the r1. No pictures: they could name files on a computer.
+    "make_capability": {"deny_args": ("pictures",)},
 }
 # Offered by OS3 but kept out on purpose: open_device_menu (security / PIN and power-off screens).
 
 MAX_CHAIN = 3          # tool calls in a row without a new user sentence
-MARKER = re.compile(r"^[ \t>*`]*R1_TOOL[ \t]*:?[ \t]*(\{.*\})[ \t`]*$", re.M)
+MARKER = re.compile(r"^[ \t>*`]*R1_TOOL[ \t]*:?[ \t]*(?=\{)", re.M)
+
+
+def _json_lines(text, start):
+    """Read the JSON after a marker, which a terminal may have wrapped over several lines.
+
+    Returns (value or None, position after it). Unreadable: everything up to the next blank line is skipped."""
+    lines, end = [], start
+    for raw in text[start:].splitlines(keepends=True)[:40]:
+        if lines and not raw.strip():
+            break
+        lines.append(raw.strip())
+        end += len(raw)
+        try:
+            return json.loads(" ".join(lines).strip("` \t")), end
+        except ValueError:
+            continue
+    return None, end
 
 
 def parse_marker(text):
@@ -53,14 +72,18 @@ def parse_marker(text):
     removed from the spoken text either way, so it is never read aloud.
     """
     text = text or ""
-    found = list(MARKER.finditer(text))
-    if not found:
+    spoken, d, pos, seen = "", None, 0, False
+    while True:
+        m = MARKER.search(text, pos)
+        if not m:
+            break
+        seen = True
+        spoken += text[pos:m.start()]
+        d, pos = _json_lines(text, m.end())
+    if not seen:
         return text.strip(), None, None
-    spoken = MARKER.sub("", text)
-    spoken = re.sub(r"\n{3,}", "\n\n", spoken).strip()
-    try:
-        d = json.loads(found[-1].group(1))
-    except ValueError:
+    spoken = re.sub(r"\n{3,}", "\n\n", spoken + text[pos:]).strip()
+    if d is None:
         return spoken, None, "unreadable R1_TOOL line (not JSON)"
     if not isinstance(d, dict):
         return spoken, None, "R1_TOOL must be a JSON object"
@@ -97,7 +120,7 @@ def check_call(name, args, offered=None):
     policy = ALLOWED[name]
     for k in args:
         if k in policy.get("deny_args", ()):
-            return f"{name}: {k!r} is refused (could cut the r1 off or switch it to an untested mode)"
+            return f"{name}: {k!r} is refused on purpose (see ALLOWED in r1_tools.py)"
     for k in policy.get("fractions", ()):
         if k not in args:
             continue

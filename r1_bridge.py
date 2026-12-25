@@ -43,9 +43,15 @@ import r1_tools  # noqa: E402
 from messenger import guess_lang, say  # noqa: E402
 PHOTO_MAX = 8 * 1024 * 1024
 MODEL = "herdr-assistant"
+BUILDER = "herdr-builder"  # second model name, for OS3's "background" setting (its memory digests): never relayed
+SUBMIT = "submit_package"  # the studio's own request to its model: answered by the herdr "builder" agent
+BUILD_WAIT = 900
+REVIEW = "You check the screens of a small program"   # start of the studio's request to look at the result
+STUDIO = "capability_studio"  # tool only offered to the worker that makes a program; it runs on the "main" model
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "messager-r1"
 LOG = STATE / "r1-bridge.log"
 OS3_TOOLS = STATE / "os3-tools.json"  # definitions of the tools OS3 offers in a conversation
+SAMPLES = STATE / "builder-samples"  # full requests of the program worker, readable by this account only
 SHAPES = STATE / "os3-shapes.json"   # what OS3 sends: names, sizes and fingerprints, never the text itself
 # Path of an attached photo quoted by OS3 in the text (the rabbit agent's "attachments" folder)
 PHOTO_PATH = re.compile(r"(/[^\s\"'<>|*?]*?/attachments/[^\s\"'<>|*?/]+\.(?:jpe?g|png))", re.I)
@@ -354,7 +360,7 @@ def pick_local_agent(pane_arg):
         print("Enter a valid number.")
 
 
-def call_relay(payload):
+def call_relay(payload, timeout=None):
     """Forward the payload to herdr: dry-run, local in-process, or SSH forced command."""
     if OPTS.dry_run:
         time.sleep(0.5)
@@ -369,16 +375,19 @@ def call_relay(payload):
         local = LOCAL_RELAY
     if local is not None:
         herdr_relay, pane_id = local
+        if payload.get("action") == "build":
+            return herdr_relay.build(payload)
         from messenger import list_agents
         agent = next((a for a in list_agents() if a["pane"] == pane_id), None)
         return herdr_relay.direct_to_agent(agent, payload)
+    timeout = timeout or OPTS.wait + 20
     cmd = ["ssh", "-T", "-i", OPTS.key, "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
            "-o", "StrictHostKeyChecking=accept-new", OPTS.host]
     try:
         p = subprocess.run(cmd, input=json.dumps(payload).encode(), capture_output=True,
-                           timeout=OPTS.wait + 20)
+                           timeout=timeout)
     except subprocess.TimeoutExpired:
-        raise RuntimeError(f"relay: no answer within {OPTS.wait + 20} s")
+        raise RuntimeError(f"relay: no answer within {timeout} s")
     out = p.stdout.decode("utf-8", "replace").strip()
     if not out:
         raise RuntimeError(f"relay unreachable (ssh exit {p.returncode}): "
@@ -391,6 +400,79 @@ def is_memory_job(sentence):
     s = sentence.lstrip()
     return ((s.startswith("[Observation Time]") and "[Recent Extracted Facts]" in s)
             or (s.startswith("[Skills you already stored]") and "[Your notes as they stand]" in s))
+
+
+def studio_call(sentence, offered, rid):
+    """The one call OS3's program worker is told to make: hand the user's words to capability_studio.
+
+    New programs only. Returns (call or None, reason when None). Nothing else the worker holds is ever used."""
+    task = re.search(r"<task>(.*?)(</task>|\Z)", sentence, re.S)
+    task = (task.group(1) if task else sentence).strip()
+    task = re.split(r"\s*Pictures the user sent with this request\b", task)[0]  # they name files on a computer: left out
+    said = re.search(r"The user said:\s*(.+)", task, re.S)
+    words = (said.group(1) if said else task).strip()[:3000]
+    known = re.search(r"\bcap_[a-z0-9]{6,32}\b", task)
+    if known:
+        args = {"action": "revise", "capabilityId": known.group(0), "change": words, "said": words}
+    else:
+        args = {"action": "make", "request": words}
+    schema = next((t["function"].get("parameters") or {} for t in offered
+                   if (t.get("function") or {}).get("name") == STUDIO), {})
+    action = (schema.get("properties") or {}).get("action") or {}
+    if not words or args["action"] not in action.get("enum", [args["action"]]):
+        return None, "OS3 changed its program studio"
+    return {"id": "call_" + rid[7:], "type": "function",
+            "function": {"name": STUDIO, "arguments": json.dumps(args, ensure_ascii=False)}}, None
+
+
+def build_payload(body):
+    """The studio's request as text for the builder agent: rules, then the exchange so far, then the answer's schema."""
+    talk, system = [], []
+    for m in body.get("messages") or []:
+        text = text_of(m.get("content"))
+        if m.get("role") in ("system", "developer"):
+            system.append(text)
+            continue
+        for c in m.get("tool_calls") or []:
+            text += "\n" + str((c.get("function") or {}).get("arguments") or "")
+        who = {"assistant": "Your previous package", "tool": "The studio's answer to it"}.get(m.get("role"), "The studio")
+        talk.append(f"# {who}\n\n{text.strip()}")
+    schema = next(((t["function"].get("parameters") or {}) for t in body.get("tools") or []
+                   if (t.get("function") or {}).get("name") == SUBMIT), {})
+    return {"action": "build", "system": "\n\n".join(system), "conversation": "\n\n".join(talk), "schema": schema}
+
+
+def review_payload(body):
+    """The studio's request to look at the program's screens, or None if this is not one."""
+    d = build_payload(body)
+    if body.get("tools") or not d["system"].startswith(REVIEW):
+        return None
+    urls = [((p.get("image_url") or {}).get("url") or "") for m in body.get("messages") or []
+            if isinstance(m.get("content"), list) for p in m["content"] if p.get("type") == "image_url"]
+    images = [u.split(",", 1)[1] for u in urls if re.match(r"data:image/(png|jpe?g);base64,", u)]
+    if not images or len(images) != len(urls):
+        return None
+    lists = {"type": "array", "items": {"type": "string"}}
+    return {**d, "kind": "review", "images": images,
+            "schema": {"type": "object", "properties": {"problems": lists, "advice": lists}, "required": ["problems", "advice"]}}
+
+
+def declined(schema, why, instead):
+    """A package that builds nothing and says why, in the shape the studio asks for."""
+    empty = {"string": "", "array": [], "integer": 0, "number": 0, "boolean": False, "object": {}}
+    props = schema.get("properties") or {}
+    d = {k: empty.get((props.get(k) or {}).get("type"), "") for k in schema.get("required") or []}
+    d.update(checksJson="[]", cannotBuild=why, canBuildInstead=instead)
+    return d
+
+
+def is_internal(body, sentence):
+    """An OS3 request that is not the conversation with the user: no r1 tool offered, yet a long system prompt."""
+    if any(n in r1_tools.ALLOWED for n in r1_tools.tool_names(body.get("tools"))):
+        return False
+    system = sum(len(text_of(m.get("content"))) for m in body.get("messages") or []
+                 if m.get("role") in ("system", "developer"))
+    return system > 1000 and "<user" not in sentence
 
 
 def text_of(content):
@@ -495,6 +577,24 @@ def record_shape(body, kind, agent=""):
         log(f"outline not recorded: {e}")
 
 
+def record_sample(body):
+    """Keep the last full requests of the program worker, to learn how OS3 has programs built (--keep-samples only:
+    they hold the user's words and OS3's memory of them)."""
+    if not getattr(OPTS, "keep_samples", False):
+        return
+    try:
+        SAMPLES.mkdir(parents=True, exist_ok=True, mode=0o700)
+        path = SAMPLES / f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:4]}.json"
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(body, f, ensure_ascii=False)
+        for old in sorted(SAMPLES.glob("*.json"))[:-40]:
+            old.unlink()
+        log(f"builder request kept: {path.name}")
+    except Exception as e:  # noqa: BLE001
+        log(f"builder request not kept: {e}")
+
+
 def ui_state():
     with STATE_LOCK:
         local = LOCAL_RELAY
@@ -545,7 +645,7 @@ class Bridge(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/v1/models"):
             self.send(200, "application/json", json.dumps(
-                {"object": "list", "data": [{"id": MODEL, "object": "model", "owned_by": "local"}]}))
+                {"object": "list", "data": [{"id": m, "object": "model", "owned_by": "local"} for m in (MODEL, BUILDER)]}))
             return
         if not OPTS.no_ui and self._local_host_ok():
             if self.path in ("/", "/index.html"):
@@ -558,6 +658,11 @@ class Bridge(BaseHTTPRequestHandler):
                 with STATE_LOCK:
                     known = SHAPES.read_text(encoding="utf-8") if SHAPES.exists() else '{"last": {}, "changes": []}'
                 self.send(200, "application/json", known)
+                return
+            if self.path == "/ui/os3/builder":
+                known = [{"file": p.name, "request": json.loads(p.read_text(encoding="utf-8"))}
+                         for p in sorted(SAMPLES.glob("*.json"))]
+                self.send(200, "application/json", json.dumps(known, ensure_ascii=False))
                 return
             if self.path == "/ui/os3/tools":
                 with STATE_LOCK:
@@ -646,6 +751,74 @@ class Bridge(BaseHTTPRequestHandler):
         return None, {"id": cid, "type": "function",
                       "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}}
 
+    def studio_model(self, body, payload):
+        """Answer OS3's program studio with the builder agent's package (or review). Takes minutes: keep the stream alive."""
+        review = payload.get("kind") == "review"
+        rid, created, t0 = "bridge-" + uuid.uuid4().hex[:12], int(time.time()), time.time()
+        box = {}
+
+        def work():
+            try:
+                box["r"] = call_relay(payload, timeout=BUILD_WAIT)
+            except Exception as e:  # noqa: BLE001 - told to the user as a refusal below
+                box["r"] = {"erreur": str(e)}
+        log(f"studio: {'review' if review else 'package'} asked, {len(payload['system'])} characters of rules, stream={bool(body.get('stream'))}")
+        t = threading.Thread(target=work, daemon=True)
+        t.start()
+        stream = bool(body.get("stream"))
+
+        def chunk(delta, finish=None, **more):
+            d = {"id": rid, "object": "chat.completion.chunk", "created": created, "model": body.get("model") or MODEL,
+                 "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+            d.update(more)
+            self.wfile.write(f"data: {json.dumps(d, ensure_ascii=False)}\n\n".encode())
+            self.wfile.flush()
+        if stream:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            chunk({"role": "assistant", "content": ""})
+        while t.is_alive():
+            t.join(8)
+            if stream and t.is_alive():
+                try:
+                    chunk({"content": ""})
+                except OSError:
+                    log(f"studio: OS3 hung up after {time.time() - t0:.0f} s; the builder may still finish")
+                    record_event("OS3 program studio", "hung up", ok=False)
+                    return
+        package = box["r"].get("package")
+        ok = isinstance(package, dict)
+        if not ok:
+            log(f"studio: no answer: {box['r'].get('erreur')}")
+            fr = "French" in payload["conversation"]
+            package = declined(payload["schema"],
+                               "Le fabricant local n'a pas pu écrire le programme." if fr else "The local builder could not write the program.",
+                               "Tu peux redemander dans un moment." if fr else "You can ask again in a moment.")
+        call = {"id": "call_" + rid[7:], "type": "function",
+                "function": {"name": SUBMIT, "arguments": json.dumps(package, ensure_ascii=False)}}
+        text = json.dumps(package, ensure_ascii=False) if ok else ""  # no review: say nothing rather than "all fine"
+        usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        if stream:
+            chunk({"content": text} if review else {"tool_calls": [dict(index=0, **call)]})
+            chunk({}, "stop" if review else "tool_calls")
+            if (body.get("stream_options") or {}).get("include_usage"):
+                chunk({}, None, choices=[], usage=usage)
+            self.wfile.write(b"data: [DONE]\n\n")
+        else:
+            self.send(200, "application/json", json.dumps({
+                "id": rid, "object": "chat.completion", "created": created, "model": body.get("model") or MODEL,
+                "choices": [{"index": 0, "finish_reason": "stop" if review else "tool_calls",
+                             "message": {"role": "assistant", "content": text} if review
+                             else {"role": "assistant", "content": None, "tool_calls": [call]}}],
+                "usage": usage}, ensure_ascii=False))
+        record_shape(body, "studio review" if review else "studio", self.headers.get("User-Agent") or "")
+        log(f"studio: {'answer' if ok else 'refusal'} sent in {time.time() - t0:.0f} s")
+        record_event("OS3 program studio", f"{('review' if review else 'package') if ok else 'no answer'}, {time.time() - t0:.0f} s", ok=ok)
+
     def after_r1_tool(self, answered, msgs, offered, rid, lang):
         """OS3 ran an r1 tool we asked for: say the agent's text, or give the result back to it."""
         cid, name, _ = answered
@@ -661,6 +834,19 @@ class Bridge(BaseHTTPRequestHandler):
         return self.from_relay(rel, msgs, offered, rid, lang)
 
     def complete(self, body):
+        if SUBMIT in r1_tools.tool_names(body.get("tools")):
+            record_sample(body)
+            self.studio_model(body, build_payload(body))
+            return
+        review = review_payload(body)
+        if review:
+            record_sample(body)
+            self.studio_model(body, review)
+            return
+        studio = STUDIO in r1_tools.tool_names(body.get("tools"))
+        builder = studio or body.get("model") == BUILDER
+        if studio:
+            record_sample(body)
         msgs = body.get("messages") or []
         trailing_context = len(msgs) - len(r1_tools.without_context(msgs))
         msgs = r1_tools.without_context(msgs)  # OS3's context-only messages are not the user speaking
@@ -673,6 +859,10 @@ class Bridge(BaseHTTPRequestHandler):
             f"{f', +{trailing_context} context-only' if trailing_context else ''}), "
             f"tools [{','.join(tools) or '-'}], stream={stream}, last sentence: {sentence[:160]}")
         ping_tool = next((n for n in tools if "ping" in n.lower()), None)
+        internal = (not builder and not ping_tool and not is_memory_job(sentence)
+                    and not any(n.startswith("save_") for n in tools) and is_internal(body, sentence))
+        if internal:
+            record_sample(body)
         rid = "bridge-" + uuid.uuid4().hex[:12]
         created, t0 = int(time.time()), time.time()
         call, reply, has_photo, memory_job = None, None, False, False
@@ -681,7 +871,18 @@ class Bridge(BaseHTTPRequestHandler):
         answered = r1_tools.call_of_result(msgs) if is_result else None
         last_call = (msgs[-1].get("tool_calls") or [{}])[0] if msgs and msgs[-1].get("role") == "assistant" else {}
         last_name = (last_call.get("function") or {}).get("name")
-        if is_result and answered and answered[1] in r1_tools.ALLOWED:
+        if studio:
+            if is_result:
+                reply = "## Result\n" + (r1_tools.result_text(msgs[-1].get("content")) or "No result.")
+                log(f"program worker: studio answered: {reply[10:300]}")
+            else:
+                call, why = studio_call(sentence, offered, rid)
+                reply = None if call else f"## Result\nNot made: {why}."
+                log("program worker: request handed to the studio" if call else f"program worker: {why}")
+        elif internal:
+            reply = ""
+            log("OS3 internal request: answered empty without the relay")
+        elif is_result and answered and answered[1] in r1_tools.ALLOWED:
             reply, call = self.after_r1_tool(answered, msgs, offered, rid, lang)
         elif last_name in r1_tools.ALLOWED:
             # OS3 ran the tool but sent no result: say the assistant's text (or "done") rather than relay context
@@ -689,7 +890,7 @@ class Bridge(BaseHTTPRequestHandler):
                 pending = PENDING.pop(last_call.get("id"), None)
             reply = (pending or {}).get("say") or say("tool_done", lang)
             log(f"r1 tool {last_name}: no result message from OS3, said the assistant's text")
-        elif trailing_context and not is_result:
+        elif trailing_context and not is_result and not builder:
             # OS3 context with no r1 tool just before: never re-send the user's previous sentence
             reply = ""
             log("OS3 context-only message: answered without the relay")
@@ -703,6 +904,9 @@ class Bridge(BaseHTTPRequestHandler):
         elif ping_tool and "ping" in sentence.lower():
             call = {"id": "call_" + rid[7:], "type": "function", "function": {"name": ping_tool, "arguments": "{}"}}
             log(f"OS3 check: returned a call to {ping_tool} without the relay")
+        elif builder:
+            reply = ""
+            log("OS3 background job: answered empty without the relay")
         else:
             payload = {"action": "direct", "texte": sentence, "attente": OPTS.wait}
             photo = find_photo(users[-1].get("content") if users else None, sentence)
@@ -711,7 +915,7 @@ class Bridge(BaseHTTPRequestHandler):
                 payload["image_b64"] = photo["b64"]
                 log(f"photo: {photo['size'] // 1024} KB, from {photo['source']}")
             reply, call = self.from_relay(call_relay(payload), msgs, offered, rid, lang)
-        kind = ("memory job" if memory_job else "tool result" if is_result else "ping check" if ping_tool and "ping" in sentence.lower()
+        kind = ("program worker" if studio else "internal" if internal else "background job" if builder else "memory job" if memory_job else "tool result" if is_result else "ping check" if ping_tool and "ping" in sentence.lower()
                 else "background job" if sentence.lstrip().startswith("[") else "conversation")
         finish = "tool_calls" if call else "stop"
         if stream:
@@ -719,7 +923,7 @@ class Bridge(BaseHTTPRequestHandler):
                      else {"role": "assistant", "content": reply})
 
             def chunk(d, f):
-                return json.dumps({"id": rid, "object": "chat.completion.chunk", "created": created, "model": MODEL,
+                return json.dumps({"id": rid, "object": "chat.completion.chunk", "created": created, "model": body.get("model") or MODEL,
                                    "choices": [{"index": 0, "delta": d, "finish_reason": f}]}, ensure_ascii=False)
             self.send(200, "text/event-stream",
                       f"data: {chunk(delta, None)}\n\ndata: {chunk({}, finish)}\n\ndata: [DONE]\n\n")
@@ -727,7 +931,7 @@ class Bridge(BaseHTTPRequestHandler):
             message = ({"role": "assistant", "content": None, "tool_calls": [call]} if call
                        else {"role": "assistant", "content": reply})
             self.send(200, "application/json", json.dumps({
-                "id": rid, "object": "chat.completion", "created": created, "model": MODEL,
+                "id": rid, "object": "chat.completion", "created": created, "model": body.get("model") or MODEL,
                 "choices": [{"index": 0, "message": message, "finish_reason": finish}],
                 "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}}, ensure_ascii=False))
         elapsed = time.time() - t0
@@ -736,8 +940,11 @@ class Bridge(BaseHTTPRequestHandler):
         log(f"answer: {what} in {elapsed:.1f} s")
         if call and call["function"]["name"] in r1_tools.ALLOWED:
             record_event(f"r1 tool: {call['function']['name']}", f"{elapsed:.1f} s")
-        elif call:
+        elif call and not studio:
             record_event("OS3 ping check", "ok")
+        elif builder or internal:
+            record_event("OS3 program worker" if studio else "OS3 internal request" if internal else "OS3 background job",
+                         f"{elapsed:.1f} s" if studio else "not relayed")
         elif memory_job:
             record_event("OS3 memory job", "not relayed")
         elif is_result:
@@ -760,9 +967,14 @@ def main():
     a.add_argument("--wait", type=int, default=40, help="seconds the relay may wait for the agent")
     a.add_argument("--open", action="store_true", help="open the local web UI in your browser on startup")
     a.add_argument("--no-ui", action="store_true", help="disable the local web UI (API only)")
+    a.add_argument("--keep-samples", action="store_true",
+                   help="keep OS3's full program requests on disk, for debugging (they hold personal text)")
     a.add_argument("--dry-run", action="store_true", help="answer without calling herdr or SSH")
     OPTS = a.parse_args()
 
+    if not OPTS.keep_samples and SAMPLES.is_dir():  # left by an earlier version or a debugging session
+        for old in SAMPLES.glob("*.json"):
+            old.unlink()
     if OPTS.dry_run:
         mode = "dry run"
     elif OPTS.host:

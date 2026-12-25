@@ -123,6 +123,28 @@ tenue à l'identique, dans `windows/r1-bridge.ps1`).
 Tests : `python3 -m unittest discover -s tests -v` (liste blanche, relais, pont Python en simulation) ;
 sous Windows, `powershell -NoProfile -ExecutionPolicy Bypass -File windows\test-r1-bridge.ps1`.
 
+## Des programmes pour le r1, écrits par votre propre agent
+
+Depuis *r1 rebirth*, on peut demander un programme au r1 (« fais-moi un compteur ») et OS3 l'installe. L'atelier d'OS3
+fait écrire le code par le modèle **main** : avec ce pont, c'est donc un agent de votre choix qui s'en charge.
+
+1. L'assistant appelle `make_capability` ; OS3 lance une tâche, et le pont transmet vos mots à l'atelier.
+2. L'atelier envoie ses règles et le SDK du r1. Le relais les range dans `builder/jobs/` et prévient l'agent herdr qui
+   tient le rôle **builder**, qui écrit le programme selon [builder/AGENTS.md](builder/AGENTS.md).
+3. L'atelier teste le programme dans son simulateur, demande des corrections au besoin, puis l'installe sur le r1.
+4. Pour le modifier, dites ce qui ne va pas. Le relais garde les identifiants dans `programs.json`.
+
+Mise en place (mode relais SSH) : lancer un agent dans le dossier `builder/`, puis `./role builder <volet> "<nom>"`. Dans
+OS3, régler *main* sur `herdr-assistant` et *background* sur `herdr-builder`, à la même adresse.
+
+- **Enfermer cet agent** : il lit des textes venus d'OS3. Prendre son bac à sable le plus strict ; il n'a besoin que de
+  son dossier, et d'aucun réseau pour ses commandes.
+- **Vérifier que l'abonnement de l'agent permet cet usage** : il est lancé par un programme, pas tapé par vous.
+- **5 minutes par réponse** : au-delà, OS3 abandonne puis redemande une fois. Un programme arrivé trop tard est gardé une
+  heure : redemandez-le avec les mêmes mots.
+- **Le relecteur, c'est vous** : l'agent ne signale que les vrais défauts d'affichage. `"review": false` coupe même cela.
+- État : vérifié en réel sur une seule machine Linux le 25 décembre 2026. Absent du pont PowerShell.
+
 ### Voir quand OS3 change
 
 Le pont garde la forme de ce qu'envoie OS3 (noms et empreintes des outils, tailles, balises, options ; jamais vos phrases

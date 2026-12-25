@@ -22,3 +22,8 @@ roles.new.json
 brief-*.md
 rapport-*.md
 tests/.state/
+# Requests and packages of the program builder
+builder/jobs/
+builder/.grok/
+programs.json
+builds.json

@@ -14,12 +14,22 @@ Errors come back as {"erreur": "..."}.
 r1 device tools: when the assistant's answer holds an `R1_TOOL {...}` line (see r1_tools.py), the line
 is removed from the spoken text and, if the tool is on the allowlist, handed back as `tool_call` for the
 bridge to return to OS3. `resultat_outil` passes the result of such a call back to the assistant.
+
+Programs for the r1: OS3's program studio asks its model for a package. The bridge passes the request here:
+  {"action": "build", "system": "...", "conversation": "...", "schema": {...}} -> {"package": {...}}
+It goes to the agent holding the "builder" role, as files in builder/jobs/ (see builder/AGENTS.md).
+With "kind": "review" and "images": [base64 PNG or JPEG, ...], the builder looks at the program's screens instead
+and answers {"package": {"problems": [...], "advice": []}}: real glitches only, how it looks is the user's choice
+(`"review": false` in config.json turns this off).
 """
 import base64
 import datetime
+import difflib
 import json
 import os
 import re
+import shutil
+import stat
 import sys
 import time
 
@@ -32,6 +42,18 @@ LAST_SENT = os.path.join(HERE, "last-sent.json")
 PHOTOS = os.path.join(HERE, "photos")
 DIRECT_WAIT = 30   # the r1 gives up around 60 s: hand back before that
 PHOTO_MAX = 8 * 1024 * 1024
+BUILDER = os.path.join(HERE, "builder")
+BUILD_WAIT = 840    # seconds; OS3's studio allows 20 minutes for the whole program
+BUILD_MAX = 4 * 1024 * 1024
+REVIEW_WAIT = 240
+OS3_PATIENCE = 290   # OS3 drops a request after 5 minutes, then asks again: a later answer reached nobody
+REUSE = 3600         # a finished package nobody received is kept this long for the same request
+BUILDS = os.path.join(HERE, "builds.json")
+GLITCHES = ("Report ONLY real glitches: things that overlap or touch when they should not, text cut off or unreadable, "
+            "something drawn off the screen, a part the user asked for that is missing. Nothing about taste: no size, "
+            "shape, colour, sound, style or speed, even if the rules in sdk.md ask for it. The user decides those. "
+            "When in doubt, leave it out. `advice` stays empty.")
+PROGRAMS = os.path.join(HERE, "programs.json")   # programs made for the r1: {"cap_...": "name"}, for later changes
 
 
 def log(line):
@@ -150,6 +172,7 @@ def direct_to_agent(a, d):
         log(f"-> r1 tool result: {result['name']} ({len(content)} characters)")
     else:
         text = r1_tools.CONTEXT.sub("", d.get("texte") or "").strip()  # OS3's own context is not for the agent
+        remember_program(text)
         said = re.findall(r"<user\b[^>]*>(.*?)</user>", text, re.S)  # OS3 wraps the sentence with its own context
         if said:
             text = said[-1].strip()
@@ -213,12 +236,160 @@ def direct(d):
     return direct_to_agent(resolve_role("assistant"), d)
 
 
+def remember_program(text):
+    """Keep the id and name of a program OS3 says it published: a later change needs the id."""
+    for report in re.findall(r"<worker-report>(.*?)</worker-report>", text, re.S):
+        m = re.search(r'Published (cap_[a-z0-9]{6,32})@\d+: "([^"\n]{1,40})"', report)
+        if m:
+            known = read_json(PROGRAMS)
+            known[m.group(1)] = m.group(2)
+            write_json(PROGRAMS, known)
+            log(f"-> program published: {m.group(2)} ({m.group(1)})")
+
+
+def read_package(path, required):
+    """Load the builder's answer. It is written by a confined agent: never follow a link out of its folder."""
+    if os.path.realpath(path) != os.path.join(os.path.realpath(BUILDER), os.path.relpath(path, BUILDER)):
+        return None, "package.json is not a plain file"
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None, "package.json is missing"
+    with os.fdopen(fd, "rb") as f:
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > BUILD_MAX:
+            return None, "package.json is not a plain file of a reasonable size"
+        raw = f.read()
+    try:
+        d = json.loads(raw.decode("utf-8"))
+    except ValueError as e:
+        return None, f"package.json is not valid JSON ({e})"
+    missing = [k for k in required if not isinstance(d, dict) or k not in d]
+    return (None, f"package.json lacks: {', '.join(missing)}") if missing else (d, None)
+
+
+def same_request(talk):
+    """The builder's job already started for this request (OS3 asks again after 5 minutes), or None."""
+    def norm(t):
+        return re.sub(r"\s*Your last answer could not be used:.*", "", t, flags=re.S).strip()
+
+    def asked(t):
+        return t.split("\n\nThe user's r1", 1)[0]
+    talk, repair = norm(talk), "# Your previous package" in talk
+    for job, b in sorted(read_json(BUILDS).items(), reverse=True):
+        if b.get("state") in ("delivered", "review") or time.time() - b.get("t", 0) > REUSE:
+            continue
+        try:
+            with open(os.path.join(BUILDER, "jobs", job, "request.md"), encoding="utf-8") as f:
+                old = norm(f.read())
+        except OSError:
+            continue
+        if old == talk or (not repair and "# Your previous package" not in old
+                           and difflib.SequenceMatcher(None, asked(old), asked(talk), autojunk=False).ratio() > 0.9):
+            return job
+    return None
+
+
+def prune_jobs(keep=20):
+    """Requests hold the user's words: keep only the last ones."""
+    jobs = os.path.join(BUILDER, "jobs")
+    for name in sorted(os.listdir(jobs))[:-keep]:
+        path = os.path.join(jobs, name)
+        if re.match(r"\d{8}-\d{6}-\d+$", name) and os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path, ignore_errors=True)
+
+
+def note_build(job, state):
+    known = read_json(BUILDS)
+    b = known.setdefault(job, {"t": time.time()})
+    if b.get("state") != "delivered":
+        b["state"] = state
+    write_json(BUILDS, dict(sorted(known.items())[-30:]))
+
+
+def build(d):
+    """Have the `builder` agent answer OS3's program studio, and return its package."""
+    system, talk, schema = d.get("system"), d.get("conversation"), d.get("schema")
+    if not (isinstance(system, str) and isinstance(talk, str) and isinstance(schema, dict)):
+        return {"erreur": "build: system, conversation and schema are required"}
+    if len(system) + len(talk) > BUILD_MAX:
+        return {"erreur": "build: request too large"}
+    review = d.get("kind") == "review"
+    pictures = []
+    for b64 in (d.get("images") or [])[:8] if review else []:
+        try:
+            data = base64.b64decode(b64, validate=True)
+        except (ValueError, TypeError):
+            data = b""
+        ext = "png" if data.startswith(b"\x89PNG\r\n\x1a\n") else "jpg" if data.startswith(b"\xff\xd8\xff") else None
+        if not ext or len(data) > PHOTO_MAX:
+            return {"erreur": "build: unusable picture"}
+        pictures.append((f"screen-{len(pictures) + 1}.{ext}", data))
+    if d.get("kind") == "review" and not CONFIG.get("review"):
+        log("-> review skipped: turned off")
+        return {"erreur": "review is off"}
+    a = resolve_role("builder")
+    if not a:
+        log("-> build refused: no builder")
+        return {"erreur": "no agent holds the builder role in herdr"}
+    pane = a["pane"]
+    earlier = None if review else same_request(talk)
+    if not earlier and status_of(pane) in ("working", "unknown"):
+        log(f"-> build refused: {label(a)} is busy")
+        return {"erreur": "the builder agent is busy"}
+    job = earlier or f"{datetime.datetime.now():%Y%m%d-%H%M%S}-{os.getpid()}"
+    folder = os.path.join(BUILDER, "jobs", job)
+    if os.path.realpath(os.path.join(BUILDER, "jobs")) != os.path.join(os.path.realpath(BUILDER), "jobs"):
+        return {"erreur": "build: jobs is not a plain folder"}
+    os.makedirs(folder, exist_ok=bool(earlier))
+    prune_jobs()
+    for name, text in () if earlier else (("sdk.md", system), ("request.md", talk), ("schema.json", json.dumps(schema, ensure_ascii=False, indent=1))):
+        with open(os.path.join(folder, name), "x", encoding="utf-8") as f:
+            f.write(text)
+    for name, data in pictures:
+        with open(os.path.join(folder, name), "xb") as f:
+            f.write(data)
+    out = os.path.join(folder, "package.json")
+    if earlier:
+        log(f"-> same request as jobs/{job}: waiting for its package")
+    else:
+        note_build(job, "review" if review else "running")
+        herdr("agent", "prompt", pane, f"{'New review' if review else 'New job'}: jobs/{job}/ . "
+                                       f"Follow AGENTS.md and write jobs/{job}/package.json."
+                                       + (f" {GLITCHES}" if review else ""))
+        log(f"-> {'REVIEW' if review else 'BUILD'} to {pane} ({label(a)}): jobs/{job}")
+    start, calm, corrected, err = time.time(), 0, False, "no answer in time"
+    time.sleep(1 if earlier else 5)
+    while time.time() - start < (REVIEW_WAIT if review else BUILD_WAIT):
+        calm = 0 if status_of(pane) in ("working", "unknown") else calm + 1
+        if calm >= 5:
+            package, err = read_package(out, schema.get("required") or [])
+            if package is not None:
+                if review:
+                    package["advice"] = []
+                    log(f"-> glitches found: {json.dumps(package.get('problems'), ensure_ascii=False)[:600]}")
+                note_build(job, "delivered" if review or time.time() - start < OS3_PATIENCE else "late")
+                log(f"-> {'reviewed' if review else 'built'} by {label(a)} in {time.time() - start:.0f} s: jobs/{job}")
+                return {"package": package}
+            if corrected:
+                break
+            corrected, calm = True, 0
+            herdr("agent", "prompt", pane, f"jobs/{job}: {err}. Fix it and write the complete file again.")
+            log(f"-> build: {err}, asked once more")
+            time.sleep(5)
+        time.sleep(1)
+    log(f"-> build failed: {err}")
+    return {"erreur": f"build: {err}"}
+
+
 def handle(d):
     action = d.get("action")
+    if action == "build":
+        return build(d)
     if action == "direct":
         return direct(d)
     log(f"-> action refused: {action!r}")
-    return {"erreur": "unknown action; allowed: direct"}
+    return {"erreur": "unknown action; allowed: direct, build"}
 
 
 def main():

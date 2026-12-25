@@ -148,9 +148,18 @@ Guide the user to configure OS3 (on https://os3.rabbit.tech or in the OS3 app):
    The journal shows `r1 tool asked: manage_timer`, the bridge log `returned a call to manage_timer`.
    Explain to the user what is allowed and refused (README, section "r1 device tools").
 
+5. **Programs for the r1** (optional; SSH relay mode, Python bridge): tell the user what it implies first (README,
+   section "Programs for the r1"): a second agent, confined, started by a program, on their own plan. If they agree,
+   start that agent in `builder/` with its strictest sandbox, check it cannot read the user's files, then
+   `./role builder <pane_id> "<label>"`. In OS3, set the *background* model to `herdr-builder` (same URL). Try:
+   *"Make me a program for the r1: a counter, the button adds one."* The journal shows `BUILD to`, then `Published`.
+
 ## Troubleshooting notes
+- *"The local builder could not write the program"*: no pane holds the `builder` role, it is busy, or it took too long
+  (see `journal.log`). Ask again in the same words: a program that came too late is kept for an hour.
 - If the agent takes longer than ~30 s, the relay returns *"I'm on it... Ask me again: so?"* so the
   r1 does not time out; a short follow-up (*"so?"* / *"alors ?"*) reads the finished answer without
   re-prompting the agent.
 - Never expose port `8091` beyond `127.0.0.1`.
-- Never commit `config.json`, `roles.json`, `assistant/AGENTS.local.md`, `journal.log`, or `photos/`.
+- Never commit `config.json`, `roles.json`, `assistant/AGENTS.local.md`, `journal.log`, `programs.json`,
+  `builds.json`, `builder/jobs/` or `photos/`.
