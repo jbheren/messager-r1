@@ -103,6 +103,71 @@ class Allowlist(unittest.TestCase):
         self.assertEqual(r1_tools.calls_since_user(msgs), 1)
 
 
+class Notify(unittest.TestCase):
+    ASK = '<directive channel="r1" occurredAt="x">The user\'s gateway "n" sent context entry {}. Read the entry with read_context.</directive>'
+
+    def setUp(self):
+        import tempfile
+        import herdr_relay
+        import r1_notify
+        self.n, self.r, self.prompts, self.status = r1_notify, herdr_relay, [], "idle"
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        path = os.path.join(d.name, "n.json")
+        self.answer = {"fini": True, "reponse": "Le planner te demande : on commence ?"}
+        for p in (mock.patch.object(r1_notify, "NOTICES", path), mock.patch.object(herdr_relay, "NOTICES", path),
+                  mock.patch.object(herdr_relay, "LAST_SENT", os.path.join(d.name, "l.json")),
+                  mock.patch.object(herdr_relay, "log", lambda line: None),
+                  mock.patch.object(herdr_relay, "status_of", lambda pane: self.status),
+                  mock.patch.object(herdr_relay, "herdr", lambda *a: self.prompts.append(a[-1])),
+                  mock.patch.object(herdr_relay, "wait_for_reply", lambda a, w: self.answer),
+                  mock.patch("builtins.print")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def ring(self, entry="abc1", agent=True):
+        a = {"pane": "p", "name": "assistant", "type": "x"} if agent else None
+        return self.r.direct_to_agent(a, {"texte": self.ASK.format(entry)})["reponse"]
+
+    def test_assistant_says_the_notice(self):
+        self.n.save([{"text": "On commence ?", "from": "planner", "t": 0, "id": "abc1"}])
+        self.assertEqual(self.ring(), "Le planner te demande : on commence ?")
+        self.assertIn('from planner: "On commence ?"', self.prompts[0])
+        self.answer = {"fini": True, "reponse": 'Voici.\nR1_TOOL {"name": "manage_timer", "arguments": {"action": "read"}}'}
+        self.assertEqual(self.ring(), "Voici.")
+
+    def test_plain_words_when_the_assistant_cannot(self):
+        self.n.save([{"text": "On commence ?", "from": "planner", "t": 0, "id": "abc1"}])
+        plain = "planner : On commence ?"
+        self.assertEqual(self.ring(agent=False), plain)
+        self.answer = {"fini": False, "reponse": "..."}
+        self.assertEqual(self.ring(), plain)
+        self.status = "working"
+        self.assertEqual(self.ring(), plain)
+
+    def test_only_our_own_notices(self):
+        self.assertIsNone(self.r.own_notice(self.ASK.format("abc1")))
+        self.n.save([{"text": "x", "from": "p", "t": time.time(), "id": None}])
+        self.assertEqual(self.r.own_notice(self.ASK.format("abc1"))["text"], "x")   # OS3 was faster than its own answer
+        self.n.save([{"text": "x", "from": "p", "t": time.time(), "id": "abc1"}])
+        self.assertIsNone(self.r.own_notice(self.ASK.format("other9")))
+        self.assertIsNone(self.r.own_notice("What is a context entry abc1?"))
+
+    def test_one_wake_in_five_minutes(self):
+        now, waits, answers = [1000.0], [], [("e1", True, None), ("e2", False, None), ("e3", True, None)]
+        with mock.patch.object(self.n.time, "time", lambda: now[0]), \
+                mock.patch.object(self.n.time, "sleep", lambda s: (waits.append(s), now.__setitem__(0, now[0] + s))), \
+                mock.patch.object(self.n, "post", lambda text, sender: answers.pop(0)):
+            self.assertIsNone(self.n.notify("a", "planner"))
+            self.assertIsNone(self.n.notify("b", "planner"))
+        self.assertEqual(waits, [305.0, 305.0])
+        self.assertEqual([n["id"] for n in self.n.notices()], ["e1", "e2", "e3"])
+
+    def test_no_key(self):
+        with mock.patch.object(self.n, "KEY", "/nonexistent/key"):
+            self.assertIn("--set-key", self.n.notify("x", "planner"))
+
+
 class Build(unittest.TestCase):
     """herdr_relay.build with a simulated builder agent, which writes (or not) package.json."""
 

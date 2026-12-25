@@ -53,6 +53,7 @@ GLITCHES = ("Report ONLY real glitches: things that overlap or touch when they s
             "something drawn off the screen, a part the user asked for that is missing. Nothing about taste: no size, "
             "shape, colour, sound, style or speed, even if the rules in sdk.md ask for it. The user decides those. "
             "When in doubt, leave it out. `advice` stays empty.")
+NOTICES = os.path.join(HERE, "notices.json")     # written by r1_notify.py
 PROGRAMS = os.path.join(HERE, "programs.json")   # programs made for the r1: {"cap_...": "name"}, for later changes
 
 
@@ -173,6 +174,9 @@ def direct_to_agent(a, d):
     else:
         text = r1_tools.CONTEXT.sub("", d.get("texte") or "").strip()  # OS3's own context is not for the agent
         remember_program(text)
+        notice = own_notice(text)
+        if notice:
+            return say_notice(a, notice, min(int(d.get("attente") or DIRECT_WAIT), DIRECT_WAIT))
         said = re.findall(r"<user\b[^>]*>(.*?)</user>", text, re.S)  # OS3 wraps the sentence with its own context
         if said:
             text = said[-1].strip()
@@ -234,6 +238,37 @@ def direct_to_agent(a, d):
 def direct(d):
     """SSH entry point: always targets the configured `assistant` role only (never a caller-supplied pane)."""
     return direct_to_agent(resolve_role("assistant"), d)
+
+
+def own_notice(text):
+    """OS3 wakes its model with "gateway ... sent context entry <id>. Read the entry". Return the notice if
+    r1_notify.py sent it: OS3 gives the id only."""
+    m = re.match(r"\s*<directive\b[^>]*>[^<]*\bsent context entry (\w+)\b", text)
+    if not m:
+        return None
+    known = read_json(NOTICES)
+    for n in reversed(known if isinstance(known, list) else []):
+        if n.get("id") == m.group(1) or (not n.get("id") and time.time() - n.get("t", 0) < 60):
+            return n
+    return None
+
+
+def say_notice(a, n, wait):
+    """Have the assistant tell the user: it is the only voice on the r1, and must know what an answer is about."""
+    plain = {"reponse": f"{n['from']} : {n['text']}", "fini": True}   # the assistant can't: the words themselves
+    if not a or status_of(a["pane"]) in ("working", "unknown"):
+        log(f"-> notice from {n['from']}, said as is: {n['text']}")
+        return plain
+    prompt = (f"messager-r1: a notice for {USER}, from {n['from']}: \"{n['text']}\" {USER} has not said anything. "
+              "Say it to them (AGENTS.md, \"Notices\").")
+    herdr("agent", "prompt", a["pane"], prompt)
+    sent = read_json(LAST_SENT)
+    sent[a["pane"]] = {"texte": prompt, "nom": label(a), "t": time.time()}
+    write_json(LAST_SENT, sent)
+    log(f"-> NOTICE from {n['from']} to {a['pane']} ({label(a)}): {n['text']}")
+    r = wait_for_reply(a, wait)
+    spoken = r1_tools.parse_marker(strip_tui(r["reponse"]))[0]    # a notice never runs an r1 tool
+    return {"reponse": spoken, "fini": True} if r["fini"] and spoken else plain
 
 
 def remember_program(text):

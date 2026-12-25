@@ -27,3 +27,5 @@ builder/jobs/
 builder/.grok/
 programs.json
 builds.json
+notices.json
+notices.json.lock

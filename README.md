@@ -13,6 +13,9 @@ the r1.
 
 ![Talking to an agent from the r1](docs/demo.gif)
 
+**Let them call you.** When an agent is stuck on a question, your r1 says it aloud, even with its screen off. Answer by
+voice, and the answer goes back to that agent ([how](#when-an-agent-needs-you)).
+
 **Ask for an app, and let your own agent write it.** *r1 rebirth* (December 2026) lets you create programs for the r1 just
 by describing them, and OS3 lets you choose the model behind it. Here, that model is an agent in your terminal:
 
@@ -216,6 +219,26 @@ program could not be written.
 - Status: verified live on one Linux machine on 25 December 2026 (a counter, then a brick breaker and three changes).
   Not available in the PowerShell bridge.
 
+## When an agent needs you
+
+An agent can reach you on the r1, through the assistant. It is the only voice there: it says who is asking, and passes
+your answer back.
+
+1. In OS3, **settings → developer**, create a key with only **send context** and **wake rabbit**, and "tell me about a wake
+   in" set to **r1**. (rabbit opens this tab account by account.)
+2. On the herdr account: `./r1_notify.py --set-key` (the key is typed hidden and readable by that account only), then
+   `./r1_notify.py --test`.
+3. Tell the agents allowed to call you, in their own instructions, when to do it and how:
+   ```sh
+   ./r1_notify.py --from planner "The plan is ready. Shall I start with the bookshelf?"
+   ```
+
+- **Keep it rare**: a question that blocks the work, not every "done". One agent that filters works well.
+- **OS3 allows one wake in 5 minutes**; the script waits for its turn, so run it in the background.
+- **The words go through OS3 and are read aloud**: nothing private.
+- Works over the SSH relay and in the quick start. Verified live on one Linux machine on 25 December 2026, both ways.
+  Not for Windows.
+
 ### Noticing when OS3 changes
 
 The bridge keeps an outline of what OS3 sends (tool names and fingerprints, sizes, tags, options; never your sentences
@@ -230,6 +253,7 @@ your machine and are off with `--no-ui`. Python bridge only.
 | `SKILL.md` | Agent-readable install & setup skill (covers Rabbit's `rabbit agent` + `messager-r1`, quick start & hardened SSH). |
 | `r1_bridge.py` | Main bridge + built-in local web UI (`http://127.0.0.1:8091/`, Python 3.8+ stdlib only). Runs standalone (`python3 r1_bridge.py --open`) or over SSH (`--host user@machine`). |
 | `herdr_relay.py` | Relay + SSH forced command on the `herdr` side (forwards text + JPEG/PNG photos up to 8 MB, waits 30 s max, strips TUI chrome, logs to `journal.log`). |
+| `r1_notify.py` | Lets an agent reach you on the r1, through the assistant (OS3 user API). |
 | `r1_tools.py` | Allowlist of r1 device tools, `R1_TOOL` line parser and argument checks, shared by the relay and the Python bridge. |
 | `tests/` | Automated tests (stdlib `unittest`) and a sample of OS3 tool schemas. |
 | `messenger.py` | Small helper module (config, FR/EN language detection, `herdr` CLI calls, role lookup). |
@@ -243,13 +267,13 @@ your machine and are off with `--no-ui`. Python bridge only.
 - **30 s voice window**: the r1 times out around 60 s, so the bridge hands back around 30 s ("still working, ask again: so?") and your next short follow-up (`so?` / `alors ?`) fetches the finished answer without re-prompting.
 - **r1 device tools**: timer, alarm, volume and brightness verified live after *r1 rebirth* (Linux, 25 December 2026); the Windows bridge has the same new names, not tried since the update. Before it: verified live on a real r1 (Windows bridge, and the timer on the Linux bridge) and covered by automated dry-run tests on both Python and PowerShell bridges.
 - **OS3 memory**: OS3 regularly asks the main model to extract facts, or skills, from past conversations. The Python bridge answers these requests with an empty text instead of disturbing your agent, so OS3 does not learn anything new this way (the Windows bridge still forwards them).
-- **No push notifications**: no way found yet to push an unsolicited message to the r1.
+- **Notices**: one in 5 minutes, spoken; the r1 screen stays off.
 - **Platform status**: verified live with a real r1 on a single Linux machine (Arch-based Omarchy, rabbit agent 0.1.19, dedicated account; first runs: 9 to 25 s voice, ~26 s photo) and with the Windows bridge + Linux `herdr` relay (~11 s voice, ~26 s photo). macOS: unit tests pass, not yet tried with the rabbit agent.
 
 ## Roadmap
 
 1. **Native `herdr` plugin (`herdr-plugin.toml`)**: ship a manifest + `herdr-plugin` topic so users can run `herdr plugin install jbheren/messager-r1` with auto-start, a quick-switch action to bind the current pane to the r1, and a live log pane.
-2. **Use what `r1 rebirth` brings**: cards on the r1 screen (`show_on_device`), larger programs built in stages, and any way to tell the user an agent is done.
+2. **Use what `r1 rebirth` brings**: cards on the r1 screen (`show_on_device`) and larger programs built in stages.
 3. **Review excluded r1 tools**: re-evaluate `terminal_mode` and `open_device_menu` (kept out of the allowlist for now).
 
 ## License

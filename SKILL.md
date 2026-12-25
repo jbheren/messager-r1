@@ -161,6 +161,10 @@ Guide the user to configure OS3 (on https://os3.rabbit.tech or in the OS3 app):
    In OS3, *main* stays `herdr-assistant` (programs go through it); *background* may be `herdr-builder` (same URL). Try:
    *"Make me a program for the r1: a counter, the button adds one."* The journal shows `BUILD to`, then `Published`.
 
+6. **Let agents call the user** (optional): README, section "When an agent needs you". The user makes the key in OS3 and
+   types it themselves with `./r1_notify.py --set-key`: never ask for it in the chat. Then agree with them on which agent
+   may call, for what, and at what hours, and write it in that agent's own instructions.
+
 ## Troubleshooting notes
 - *"The local builder could not write the program"*: no pane holds the `builder` role, it is busy, or it took too long
   (see `journal.log`). Ask again in the same words: a program that came too late is kept for an hour.
@@ -169,4 +173,4 @@ Guide the user to configure OS3 (on https://os3.rabbit.tech or in the OS3 app):
   re-prompting the agent.
 - Never expose port `8091` beyond `127.0.0.1`.
 - Never commit `config.json`, `roles.json`, `assistant/AGENTS.local.md`, `journal.log`, `programs.json`,
-  `builds.json`, `builder/jobs/` or `photos/`.
+  `builds.json`, `notices.json`, `builder/jobs/` or `photos/`.

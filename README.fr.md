@@ -13,6 +13,9 @@ revient sur le r1.
 
 ![Parler à un agent depuis le r1](docs/demo.gif)
 
+**Les laisser vous appeler.** Quand un agent bute sur une question, votre r1 la dit à voix haute, même écran éteint. Vous
+répondez à la voix, et la réponse repart vers cet agent ([comment](#quand-un-agent-a-besoin-de-vous)).
+
 **Demander une appli, et la faire écrire par son propre agent.** *r1 rebirth* (décembre 2026) permet de créer des programmes
 pour le r1 rien qu'en les décrivant, et OS3 laisse choisir le modèle qui s'en charge. Ici, c'est un agent de votre terminal :
 
@@ -204,6 +207,25 @@ n'a pas pu être écrit.
 - **Le relecteur, c'est vous** : l'agent ne signale que les vrais défauts d'affichage. `"review": false` coupe même cela.
 - État : vérifié en réel sur une seule machine Linux le 25 décembre 2026. Absent du pont PowerShell.
 
+## Quand un agent a besoin de vous
+
+Un agent peut vous joindre sur le r1, en passant par l'assistant. C'est la seule voix du r1 : il dit qui demande, et rend
+votre réponse.
+
+1. Dans OS3, **réglages → developer**, créer une clé avec seulement **send context** et **wake rabbit**, et « tell me about a
+   wake in » sur **r1**. (rabbit ouvre cet onglet compte par compte.)
+2. Sur le compte de herdr : `./r1_notify.py --set-key` (la clé ne s'affiche pas, et seul ce compte peut la lire), puis
+   `./r1_notify.py --test`.
+3. Dire aux agents autorisés, dans leurs consignes, quand vous appeler et comment :
+   ```sh
+   ./r1_notify.py --from planner "Le plan est prêt. On commence par la bibliothèque ?"
+   ```
+
+- **À garder rare** : une question qui bloque le travail, pas chaque « j'ai fini ». Un seul agent qui filtre marche bien.
+- **OS3 accepte un réveil toutes les 5 minutes** ; le script attend son tour, à lancer donc en arrière-plan.
+- **Le texte passe par OS3 et s'entend dans la pièce** : rien de privé.
+- Vérifié en réel sur une seule machine Linux le 25 décembre 2026, dans les deux sens. Pas pour Windows.
+
 ### Voir quand OS3 change
 
 Le pont garde la forme de ce qu'envoie OS3 (noms et empreintes des outils, tailles, balises, options ; jamais vos phrases
@@ -218,6 +240,7 @@ sur votre machine, et `--no-ui` coupe ces pages. Pont Python seulement.
 | `SKILL.md` | Skill d'installation lisible par un agent IA (couvre le `rabbit agent` officiel + `messager-r1`, démarrage rapide & SSH cloisonné). |
 | `r1_bridge.py` | Pont principal + mini-interface web locale (`http://127.0.0.1:8091/`, Python 3.8+ stdlib seule). Tourne en direct (`python3 r1_bridge.py --open`) ou par SSH (`--host user@machine`). |
 | `herdr_relay.py` | Relais + commande forcée SSH côté `herdr` (transmet texte + photos JPEG/PNG ≤ 8 Mo, attend 30 s max, nettoie le TUI, journalise dans `journal.log`). |
+| `r1_notify.py` | Permet à un agent de vous joindre sur le r1, en passant par l'assistant (API d'OS3). |
 | `r1_tools.py` | Liste blanche des outils du r1, lecture de la ligne `R1_TOOL` et contrôle des arguments, partagés par le relais et le pont Python. |
 | `tests/` | Tests automatiques (`unittest`, stdlib) et un échantillon des schémas d'outils d'OS3. |
 | `messenger.py` | Fonctions partagées (config, détection FR/EN, appels `herdr`, résolution des rôles). |
@@ -231,13 +254,13 @@ sur votre machine, et `--no-ui` coupe ces pages. Pont Python seulement.
 - **Délai voix de 30 s** : le r1 coupe vers 60 s ; le pont rend la main vers 30 s (« j'y travaille, redemande-moi : alors ? ») et la phrase courte suivante récupère la réponse terminée sans relancer l'agent.
 - **Outils du r1** : validés en conditions réelles sur un vrai r1 (pont Windows, et le minuteur avec le pont Linux) et couverts par les tests automatiques des ponts Python et PowerShell.
 - **Mémoire d'OS3** : OS3 demande régulièrement au modèle principal d'extraire des faits des conversations passées. Le pont Python répond par un texte vide sans déranger votre agent ; OS3 n'apprend donc plus de faits par ce biais (le pont Windows les transmet encore).
-- **Pas de push** : OS3 ne permet pas encore de pousser un message spontané vers le r1.
+- **Annonces** : une toutes les 5 minutes, à voix haute ; l'écran du r1 reste éteint.
 - **État** : validé avec un vrai r1 sur une seule machine Linux (Omarchy, base Arch, rabbit agent 0.1.19, compte dédié ; premiers essais : 9 à 25 s voix, ~26 s photo) et avec le pont Windows + relais Linux `herdr` (~11 s voix, ~26 s photo). macOS : tests automatiques OK, pas encore essayé avec le rabbit agent.
 
 ## Feuille de route
 
 1. **Plugin natif `herdr` (`herdr-plugin.toml`)** : ajouter le manifeste et le topic `herdr-plugin` pour permettre `herdr plugin install jbheren/messager-r1` (démarrage auto, raccourci pour basculer le volet cible, volet de logs en direct).
-2. **Exploiter `r1 rebirth`** : cartes affichées sur le r1 (`show_on_device`), programmes créés à la demande (`make_capability`), et tout moyen de prévenir quand un agent a fini.
+2. **Exploiter `r1 rebirth`** : cartes affichées sur le r1 (`show_on_device`), programmes créés à la demande (`make_capability`), et gros programmes construits par étapes.
 3. **Réévaluer les outils r1 écartés** : décider plus tard du sort de `terminal_mode` et d'`open_device_menu` (exclus de la liste blanche pour l'instant).
 
 ## Licence
